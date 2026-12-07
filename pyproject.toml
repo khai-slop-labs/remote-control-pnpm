@@ -1,0 +1,46 @@
+# This repository ships no Python package. The file is here because mypy and
+# ruff read their configuration from it.
+
+[tool.mypy]
+files = ["tools", "tests"]
+mypy_path = "tools"
+python_version = "3.11"
+strict = true
+warn_unreachable = true
+
+[tool.ruff]
+include = ["tools/**/*.py", "tests/**/*.py"]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "S", "RUF", "EXE", "T20"]
+# T20 rejects `print`, which leaves two spellings and no third: `say` for the
+# person, who reads stderr, and `sys.stdout.write` where the workflow is
+# reading. Neither channel can then be picked by accident, and a capability's
+# result cannot end up interleaved with its own narration.
+# EXE holds a module that can be run and a module that is only imported to
+# their own shapes: a shebang without the executable bit, or the bit without a
+# shebang, is a module whose two halves disagree about which it is.
+# Every subprocess call here is `git`, with arguments this repository composed,
+# and resolving it through PATH is what a git hook is supposed to do.
+ignore = ["S603", "S607"]
+
+[tool.ruff.lint.per-file-ignores]
+# `lib/github.py` builds an https URL out of the pinned API host and a path it
+# composed itself, then opens it. That is the one call this repository makes.
+"tools/lib/github.py" = ["S310"]
+# `Refused` and `Fault` are the two words the diagnostics use, and an `Error`
+# suffix would put a third one in a name whose whole job is to be one of two.
+"tools/lib/errors.py" = ["N818"]
+# The constants are the NAMES of the environment variables the workflow sets,
+# so S105 reads a variable called `TOKEN` holding `"RC_TOKEN"` as a secret.
+"tools/advisory.py" = ["S105"]
+# A test narrows a type with `assert`. S101 rejects one because `python -O`
+# strips it, which the test run never does. The token every test passes is the
+# string `"a-token"`, which S105 and S106 read as a secret checked in.
+"tests/**/*.py" = ["S101", "S105", "S106"]
+# `unittest`'s TestResult hooks are camelCase, so an override of one cannot be
+# named any other way. Ruff offers `@typing.override` instead, which arrived in
+# 3.12 and this is written to 3.11.
+"tools/lib/test_report.py" = ["N802"]

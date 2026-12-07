@@ -1,0 +1,48 @@
+# UPDATE the text of an advisory that is not published.
+#
+# Refused on a published advisory. Its text is what downstream scanners are
+# reading, so correcting one is a person's act, taken in a browser where the
+# consequence is visible.
+#
+# The payload may not carry a state. Publishing is a state change, and leaving
+# the field out of the writable set is what stops a write from becoming one.
+name: advisory draft-update
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghsa:
+        description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx'
+        required: true
+        type: string
+      fields:
+        description: 'A JSON object of the fields to change. See the README for which fields are written from here.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Edit an unpublished advisory
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_GHSA: ${{ inputs.ghsa }}
+      RC_FIELDS: ${{ inputs.fields }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: draft-update

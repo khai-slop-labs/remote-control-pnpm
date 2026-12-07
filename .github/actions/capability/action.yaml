@@ -1,0 +1,63 @@
+name: capability
+description: Run one advisory capability, report its result, and check its fixed last line.
+
+inputs:
+  command:
+    description: The subcommand of tools/advisory.py this capability runs
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+
+    - name: Run the capability
+      shell: bash
+      env:
+        # The caller's own input, carried through the environment like every
+        # other value, so that no step body here holds an expression at all.
+        RC_COMMAND: ${{ inputs.command }}
+      run: |
+        set -uo pipefail
+        out="$RUNNER_TEMP/result.json"
+        python3 tools/advisory.py "$RC_COMMAND" > "$out"
+        code=$?
+
+        # The result can quote an advisory, and a summary or a description is
+        # text somebody else wrote. Printed plainly, a line of it that began
+        # with `::` would be read by the runner as a workflow command: it could
+        # mask a value, set an output, or add to the path. Switching commands
+        # off around the result leaves it as text.
+        stop="stop-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        echo "::stop-commands::$stop"
+        cat "$out"
+        echo "::$stop::"
+
+        {
+          echo '```json'
+          cat "$out"
+          echo '```'
+        } >> "$GITHUB_STEP_SUMMARY"
+
+        if [ "$code" -ne 0 ]; then
+          echo "the capability stopped: exit $code. The reason is on stderr, above."
+          exit "$code"
+        fi
+
+        # An exit of zero is not evidence. A step whose program was killed, or
+        # whose output went elsewhere, exits zero with an empty result, and a
+        # caller reading that would take it for an empty answer.
+        if [ "$(tail -n 1 "$out")" != "REMOTE CONTROL OK" ]; then
+          echo "FAULT: the capability exited zero without saying REMOTE CONTROL OK; nothing was answered"
+          exit 1
+        fi
+
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: result
+        path: ${{ runner.temp }}/result.json
+        if-no-files-found: warn
+        retention-days: 7

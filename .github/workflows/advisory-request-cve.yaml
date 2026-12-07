@@ -1,0 +1,42 @@
+# REQUEST a CVE for an advisory GitHub has already published.
+#
+# Refused unless the advisory is published. That condition is what makes this
+# capability safe to hand an agent: the advisory's every field is already
+# public, so the request adds an identifier and discloses nothing. On an
+# unpublished advisory the same call would be a disclosure, which is why the
+# state is checked here rather than assumed of the caller.
+name: advisory request-cve
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghsa:
+        description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx. It has to be published already.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Request a CVE
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_GHSA: ${{ inputs.ghsa }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: request-cve

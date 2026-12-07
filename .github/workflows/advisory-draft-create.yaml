@@ -1,0 +1,42 @@
+# CREATE a draft advisory.
+#
+# A draft is private: GitHub discloses nothing about it, and it becomes public
+# only when a person publishes it, which no capability here does. So drafting
+# is the one write an agent can make without an outward-facing consequence, and
+# it is where the work of writing a severity, a vector and a version range
+# belongs.
+name: advisory draft-create
+
+on:
+  workflow_dispatch:
+    inputs:
+      fields:
+        description: 'A JSON object of the fields to set. Needs a summary. See the README for which fields are written from here.'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Create a draft advisory
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_FIELDS: ${{ inputs.fields }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: draft-create

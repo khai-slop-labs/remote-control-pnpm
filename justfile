@@ -1,0 +1,33 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+python := env("PYTHON", "python3")
+
+# List the recipes
+default:
+    @just --list
+
+# Point git at the hooks in .githooks
+install-git-hooks:
+    git config core.hooksPath .githooks
+
+# Stop git using the hooks in .githooks
+uninstall-git-hooks:
+    git config --unset core.hooksPath 2>/dev/null || true
+
+# Check the types, the lints and the formatting of the Python
+check-python:
+    {{ python }} -m mypy
+    {{ python }} -m ruff check
+    {{ python }} -m ruff format --check
+
+# Apply what ruff can fix, then reformat
+fix-python:
+    {{ python }} -m ruff check --fix
+    {{ python }} -m ruff format
+
+# Run the unit tests, or only those whose name holds the pattern
+test pattern="":
+    {{ python }} tools/run_tests.py {{ pattern }}
+
+# Every check
+check: check-python test

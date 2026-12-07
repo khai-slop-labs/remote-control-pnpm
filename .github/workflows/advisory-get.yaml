@@ -1,0 +1,41 @@
+# GET one advisory, whole.
+#
+# What the run may say about it is decided by `tools/lib/redaction.py` and not
+# by this file: an advisory that is published is already disclosed and passes
+# whole, and one that is not is cut to its identifier unless this repository is
+# private, because a run's log is as readable as the repository holding it.
+name: advisory get
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghsa:
+        description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Read one advisory
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_GHSA: ${{ inputs.ghsa }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: get

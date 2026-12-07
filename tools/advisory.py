@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Perform one advisory capability, as the workflow that dispatched it asked.
+
+The subcommand is the only thing this reads from its arguments. Every value a
+dispatch carried arrives in the environment, set by the workflow's `env:` block,
+so no input is ever pasted into a command line or a shell. `lib/env.py` is the
+only place those are read, and it refuses a value of the wrong shape there.
+
+A workflow and a subcommand are named for each other: `advisory-<name>.yaml`
+dispatches `<name>`. `tests/test_workflows.py` holds the two sets equal, so a
+capability cannot be added to one and left out of the other.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Mapping
+
+from lib import env, ghsa, result, target
+from lib.advisories import Capabilities
+from lib.console import say
+from lib.errors import Fault, Refused
+from lib.github import Client, urllib_transport
+from lib.redaction import was_redacted
+
+TOKEN = "RC_TOKEN"
+REPOSITORY = "RC_REPOSITORY"
+CONTROL_PRIVATE = "RC_CONTROL_PRIVATE"
+GHSA = "RC_GHSA"
+STATE = "RC_STATE"
+FIELDS = "RC_FIELDS"
+
+REFUSED = 1
+FAULT = 3
+
+
+def _list(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.list(env.optional(STATE))
+
+
+def _get(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.get(ghsa.parse(env.required(GHSA)))
+
+
+def _draft_create(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.create_draft(_fields())
+
+
+def _draft_update(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.update(ghsa.parse(env.required(GHSA)), _fields())
+
+
+def _close(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.close(ghsa.parse(env.required(GHSA)))
+
+
+def _request_cve(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.request_cve(ghsa.parse(env.required(GHSA)))
+
+
+COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
+    "list": _list,
+    "get": _get,
+    "draft-create": _draft_create,
+    "draft-update": _draft_update,
+    "close": _close,
+    "request-cve": _request_cve,
+}
+
+
+def _fields() -> Mapping[str, object]:
+    """The JSON object a write carries, parsed here rather than by the shell."""
+    text = env.required(FIELDS)
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as failure:
+        raise Refused(f"{FIELDS} is not JSON: {failure}") from failure
+    if not isinstance(parsed, dict):
+        raise Refused(f"{FIELDS} is a JSON object of fields, not {type(parsed).__name__}")
+    return parsed
+
+
+def capabilities() -> Capabilities:
+    """What the workflow set, read once."""
+    return Capabilities(
+        client=Client(token=env.required(TOKEN), transport=urllib_transport),
+        repository=target.parse(env.optional(REPOSITORY)),
+        control_is_private=env.flag(CONTROL_PRIVATE),
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if len(arguments) != 1 or arguments[0] not in COMMANDS:
+        say(f"usage: advisory.py {{{','.join(COMMANDS)}}}")
+        return FAULT
+    name = arguments[0]
+    try:
+        reported = COMMANDS[name](capabilities())
+    except Refused as refusal:
+        say(f"REFUSED: {refusal}")
+        return REFUSED
+    except Fault as fault:
+        say(f"FAULT: {fault}")
+        return FAULT
+    if was_redacted(reported):
+        say("the result is cut: this advisory is embargoed and this run's log is not private")
+    result.emit(reported)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

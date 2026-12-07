@@ -1,0 +1,43 @@
+# LIST the advisories of the repository this remote control serves.
+#
+# This is the capability an agent has no other way to reach. A container's own
+# GitHub token sees published advisories and answers 403 for every draft and
+# every unreviewed report, so an agent triaging reports cannot see the queue it
+# is triaging. The owner's token, which can, lives only in this repository's
+# secrets and is read only by a run started here.
+name: advisory list
+
+on:
+  workflow_dispatch:
+    inputs:
+      state:
+        description: 'Which advisories to list'
+        type: choice
+        options: [any, triage, draft, published, closed]
+        default: any
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: List the advisories
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_STATE: ${{ inputs.state }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: list

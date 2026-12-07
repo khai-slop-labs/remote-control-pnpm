@@ -1,0 +1,44 @@
+name: Test
+
+on:
+  # A branch with an open pull request would otherwise run twice.
+  # `workflow_dispatch` covers a branch that has no pull request yet.
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check the scripts
+
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install mypy and ruff
+        run: pip install -r tools/requirements.txt
+
+      - name: Install just
+        uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Check the types, the lints and the formatting
+        run: just check-python
+
+      - name: Run the unit tests
+        run: just test

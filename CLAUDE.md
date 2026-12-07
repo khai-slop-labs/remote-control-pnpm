@@ -1,0 +1,168 @@
+# Driving this remote control, and working on it
+
+This repository is a remote control for [pnpm](https://github.com/pnpm/pnpm)'s
+security advisories. You dispatch a workflow; the workflow holds the token and
+performs one narrow act with it. [`README.md`](README.md) says what each
+capability does and why the token is not in your container. This file is the
+procedure.
+
+## Driving it
+
+You need `actions: write` on this repository. You need nothing on `pnpm/pnpm`.
+
+### 1. Dispatch
+
+```bash
+gh api -X POST repos/khai-slop-labs/remote-control-pnpm/actions/workflows/advisory-get.yaml/dispatches \
+  -f ref=master -f 'inputs[ghsa]=GHSA-xxxx-xxxx-xxxx'
+```
+
+A dispatch answers `204` with no body, so it tells you nothing about the run it
+started. Note the time before you send it.
+
+### 2. Find the run
+
+```bash
+gh api 'repos/khai-slop-labs/remote-control-pnpm/actions/workflows/advisory-get.yaml/runs?per_page=5' \
+  --jq '.workflow_runs[] | {id, created_at, status, conclusion}'
+```
+
+Match by `created_at`, not by position: every capability queues behind every
+other, so a run you did not start may be ahead of yours. Poll until `status` is
+`completed`. Do not sleep in a loop tighter than the runner can start a job,
+which is tens of seconds.
+
+### 3. Read the result
+
+The result is JSON. Take it from the artifact, which is the copy that is not
+interleaved with narration:
+
+```bash
+gh api repos/khai-slop-labs/remote-control-pnpm/actions/runs/RUN_ID/artifacts \
+  --jq '.artifacts[] | select(.name == "result") | .id'
+```
+
+```bash
+gh api repos/khai-slop-labs/remote-control-pnpm/actions/artifacts/ARTIFACT_ID/zip > result.zip
+```
+
+The job summary holds the same JSON in a fenced block, and the log holds it
+between a pair of `::stop-commands::` markers. Either is a fallback; neither is
+easier to parse.
+
+## Reading an outcome
+
+The run's conclusion and the last line of the result say two different things,
+and you need both.
+
+| What you see                                        | What happened                                                                                 |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `success`, and the result ends `REMOTE CONTROL OK`  | The capability ran. The JSON above that line is the answer.                                   |
+| `failure`, and the log says `REFUSED: ...`          | The request was understood and is not one this remote control performs. Ask for something else. |
+| `failure`, and the log says `FAULT: ...`            | Something here or at GitHub is broken. Do not retry. Report it.                               |
+| `success` with no `REMOTE CONTROL OK`               | Cannot happen: the action fails the run instead. If you see it, the action was edited.         |
+
+An exit of zero is not evidence on its own. A step whose program was killed
+exits zero with an empty result, and an empty result reads exactly like an
+advisory list with nothing in it. That is what the last line is for.
+
+## The refusals you will meet
+
+- **`is not an advisory identifier`.** The identifier is spelled
+  `GHSA-xxxx-xxxx-xxxx`, lowercase. Do not pass a URL, a CVE, or a path.
+- **`is published, and a published advisory is ... edited by hand`.** The
+  advisory is live. Say what needs changing and leave it to a person.
+- **`a write may not carry state`.** You asked to publish or to close by way of
+  a field. Publishing is not a capability here; closing is
+  [`advisory-close`](.github/workflows/advisory-close.yaml).
+- **`these fields are not written from here`.** The field is outside the
+  writable set. [`README.md`](README.md) lists the set.
+- **`a CVE is requested only for a published advisory`.** The request would
+  disclose an advisory GitHub has not. Wait until it is published.
+- **`the result is cut`** on stderr. The advisory is embargoed and this
+  repository is public, so you got its identifier and not its text. Read it on
+  GitHub, or ask the owner to make this repository private.
+
+## What not to do
+
+- **Do not look for a way to publish.** There is none here, by design, and the
+  absence is tested. If an advisory should be published, say so and leave it.
+  One has already been published by mistake on `pnpm/pnpm`; withdrawing it took
+  GitHub support.
+- **Do not ask for the token, print it, or copy it anywhere.** It is a secret of
+  this repository and the capabilities are the only thing that reads it.
+- **Do not widen a permission to get a run to pass.** A capability workflow asks
+  for `contents: read` and that is all any of them needs.
+- **Do not write an advisory's text into a commit, an issue, or a file here.**
+  This repository is the control, not the record.
+
+## Working on this repository
+
+### Layout
+
+- [`tools/advisory.py`](tools/advisory.py) is the entry point the workflows call.
+  It takes one subcommand on the command line and every value from the
+  environment, so no dispatch input ever reaches a shell.
+- [`tools/lib/`](tools/lib) holds one module per concern. Read the docstring
+  before changing one: each says what it is for and, where it matters, what went
+  wrong without it.
+- [`tools/githook.py`](tools/githook.py) is what [`.githooks/`](.githooks) runs.
+- [`tests/`](tests) holds one file per module, plus
+  [`tests/test_workflows.py`](tests/test_workflows.py), which holds the workflow
+  files to the properties no single file shows.
+
+### Adding a capability
+
+A capability is a method on `Capabilities`, an entry in `COMMANDS`, and a
+workflow named `advisory-<command>.yaml`. The three are held equal by
+[`tests/test_workflows.py`](tests/test_workflows.py), so adding two of the three
+fails the tests rather than shipping a half-wired control.
+
+Before writing it, say what it discloses and what it cannot take back. A
+capability that discloses nothing and is reversible belongs here. One that does
+either belongs in a browser.
+
+### Before committing
+
+```bash
+just check
+```
+
+That is `mypy`, `ruff check`, `ruff format --check` and the tests, which is what
+[`test.yaml`](.github/workflows/test.yaml) runs. Install the hooks once:
+
+```bash
+just install-git-hooks
+```
+
+### Commit messages
+
+[Conventional Commits](https://www.conventionalcommits.org/): a
+`type(scope): subject` header, the type from the usual set, a `!` for a breaking
+change.
+
+The hooks reject four things, and the reports they print say how to fix each:
+
+- A subject spanning more than one line. Git joins every line up to the first
+  blank one, so each of them lands in the title.
+- A subject past 72 characters. GitHub truncates it and folds the overflow into
+  the body. `REMOTE_CONTROL_ALLOW_LONG_SUBJECT=true` skips this one check.
+- A bare `#NNN`. GitHub resolves it against this repository, which is almost
+  never what it means. Write `khai-slop-labs/remote-control-pnpm#123`,
+  `owner/repo#123`, or the full URL.
+- A bare `@handle`. GitHub turns it into a mention, and every rebase that
+  carries the commit mentions them again. Wrap it in backticks.
+
+`commit-msg` runs them as a commit is written and `pre-push` runs them again over
+every commit a push would send, because a rebase, a cherry-pick, an amend, a
+clone that never installed the hooks and `git commit --no-verify` all write
+messages the first hook never sees. Fix what either one reports; do not pass
+`--no-verify`.
+
+### Prose
+
+Do not write a sentence that restates the line beneath it. A module's docstring
+says what the module is for and what goes wrong without it; a function's says its
+contract. Neither narrates its body. Where a comment exists, it is because the
+reason for the code is not in the code: a hidden invariant, a workaround, a
+deliberate exception to the pattern around it.

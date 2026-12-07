@@ -11,6 +11,10 @@
 # manages security advisories, or the reporter while they are a collaborator on
 # the advisory. A run that answers 403 is saying the token's user holds none of
 # those on the repository, which no permission on the token will fix.
+#
+# There is no recipient input. What this reports is the fork's location and that
+# it is private, and none of that is embargoed, so sealing it would leave a
+# result nobody can read for no gain.
 name: advisory fork-create
 
 on:

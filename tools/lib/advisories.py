@@ -24,6 +24,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from cryptography.hazmat.primitives import hpke
+
 from .errors import Fault, Refused
 from .github import Client
 from .jsonread import as_mapping, as_sequence, optional_string
@@ -61,6 +63,8 @@ class Capabilities:
     client: Client
     repository: str
     control_is_private: bool
+    recipient: hpke.MLKEM768X25519PublicKey | None = None
+    """The key an embargoed result is sealed to, where a dispatch named one."""
 
     def list(self, state: str | None) -> Mapping[str, object]:
         """Every advisory, or every one in `state`."""
@@ -163,7 +167,11 @@ class Capabilities:
             )
 
     def _report(self, advisory: Mapping[str, object]) -> Mapping[str, object]:
-        return project(advisory, control_is_private=self.control_is_private)
+        return project(
+            advisory,
+            control_is_private=self.control_is_private,
+            recipient=self.recipient,
+        )
 
 
 FORK_FIELDS = ("full_name", "html_url", "clone_url", "private", "default_branch")

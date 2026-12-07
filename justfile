@@ -35,3 +35,11 @@ test pattern="":
 
 # Every check
 check: check-python check-shell test
+
+# Generate the key pair that reads an embargoed result. The public key is printed.
+keygen out="~/.config/remote-control-pnpm/advisory-key":
+    {{ python }} tools/keygen.py --out {{ out }}
+
+# Open a result's sealed fields with the private key.
+decrypt result key="~/.config/remote-control-pnpm/advisory-key":
+    {{ python }} tools/decrypt.py {{ result }} --key {{ key }}

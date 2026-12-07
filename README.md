@@ -29,15 +29,18 @@ published, and
 
 ## The capabilities
 
-| Workflow                                                                      | Does                                                 | Refuses                                                           |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------- |
-| [`advisory-list`](.github/workflows/advisory-list.yaml)                       | Lists the advisories, in a state or in all of them   |                                                                   |
-| [`advisory-get`](.github/workflows/advisory-get.yaml)                         | Reads one advisory                                   |                                                                   |
-| [`advisory-draft-create`](.github/workflows/advisory-draft-create.yaml)       | Creates an advisory in draft, which stays private    | A payload carrying a state, or any field outside the writable set  |
-| [`advisory-draft-update`](.github/workflows/advisory-draft-update.yaml)       | Changes the text of an advisory that is not published | The same payloads, and any write to a published advisory          |
-| [`advisory-close`](.github/workflows/advisory-close.yaml)                     | Closes an advisory, which is how a report is declined | A published advisory                                              |
-| [`advisory-request-cve`](.github/workflows/advisory-request-cve.yaml)         | Asks GitHub for a CVE                                | An advisory that is not published yet                             |
-| [`advisory-fork-create`](.github/workflows/advisory-fork-create.yaml)         | Starts the advisory's temporary private fork, or reports the one it has | Nothing: the fork is private, so starting one discloses nothing    |
+`recipient` marks the capabilities that take a recipient key, which is every one
+whose result can carry an embargoed advisory's fields.
+
+| Workflow                                                                      | Does                                                 | Refuses                                                           | `recipient` |
+| ----------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------- | --- |
+| [`advisory-list`](.github/workflows/advisory-list.yaml)                       | Lists the advisories, in a state or in all of them   |                                                                   | yes |
+| [`advisory-get`](.github/workflows/advisory-get.yaml)                         | Reads one advisory                                   |                                                                   | yes |
+| [`advisory-draft-create`](.github/workflows/advisory-draft-create.yaml)       | Creates an advisory in draft, which stays private    | A payload carrying a state, or any field outside the writable set  | yes |
+| [`advisory-draft-update`](.github/workflows/advisory-draft-update.yaml)       | Changes the text of an advisory that is not published | The same payloads, and any write to a published advisory          | yes |
+| [`advisory-close`](.github/workflows/advisory-close.yaml)                     | Closes an advisory, which is how a report is declined | A published advisory                                              | yes |
+| [`advisory-request-cve`](.github/workflows/advisory-request-cve.yaml)         | Asks GitHub for a CVE                                | An advisory that is not published yet                             | no, the advisory is published |
+| [`advisory-fork-create`](.github/workflows/advisory-fork-create.yaml)         | Starts the advisory's temporary private fork, or reports the one it has | Nothing: the fork is private, so starting one discloses nothing    | no, a fork's location is not embargoed |
 
 `advisory-fork-create` is the button on the advisory page, which starts the
 private fork a fix is written in before the advisory is published. It reads the
@@ -75,8 +78,11 @@ So a capability reports an advisory whole in two cases, and in no others:
 - **This repository is private.** The log is then as closed as the advisory.
 - **The advisory is published.** GitHub has already disclosed every field.
 
-Any other advisory is cut to its identifier, its state, its timestamps and its
-page, and the run says that it cut it.
+Any other advisory is reported two ways. Dispatched with a recipient key, the
+embargoed fields are encrypted to it and the log holds ciphertext. Dispatched
+without one, they are cut, and the run says that it cut them. Either way the
+clear part of the record is the same: the identifier, the state, the timestamps
+and the page.
 
 A temporary private fork is reported from either mode. No field of one names the
 defect, its name holds only the identifier, which the cut mode shows anyway, and
@@ -86,8 +92,94 @@ mode this repository is in.
 [`tests/test_redaction.py`](tests/test_redaction.py) is the whole decision.
 
 > [!IMPORTANT]
-> This repository is public, so every capability runs in the cut mode. Make it
-> private to let an agent read a report's text through it.
+> This repository is public, so every capability either seals an embargoed
+> advisory or cuts it. A recipient key is how an agent reads a report's text
+> through it without making the repository private.
+
+## Reading an embargoed advisory
+
+A private repository's Actions minutes are metered and a public repository's are
+not, so this repository is public and its runs are world-readable. The way
+through is to encrypt the embargoed fields to a key the run is given, and to
+leave everything that was already public in clear.
+
+```bash
+python3 tools/keygen.py --out ~/.config/remote-control-pnpm/advisory-key > public-key.txt
+```
+
+The one line on standard output is the **public** key; the private key goes to
+the file, readable by its owner alone. Dispatch the public key:
+
+```bash
+gh api -X POST repos/khai-slop-labs/remote-control-pnpm/actions/workflows/advisory-get.yaml/dispatches \
+  -f ref=master -f 'inputs[ghsa]=GHSA-xxxx-xxxx-xxxx' -f "inputs[recipient]=$(cat public-key.txt)"
+```
+
+The run's result then carries a `sealed` object in place of the embargoed
+fields. Open it with the private key:
+
+```bash
+python3 tools/decrypt.py result.json --key ~/.config/remote-control-pnpm/advisory-key
+```
+
+A public key encrypts and only the private key generated with it decrypts, so
+naming the public key in a public dispatch discloses nothing. The private key
+never leaves the machine that generated it: no dispatch input carries it, no
+workflow reads it, and this repository refuses to commit it.
+
+The key is throwaway. Generating one per advisory costs a command and means a
+key that does leak opens one result.
+
+### What stays in clear
+
+The identifier, the state, the timestamps, the page, the names of the fields
+that were sealed, and the scheme they were sealed with. None of that is
+embargoed, and a run whose result will not open is far harder to diagnose
+without it. A published advisory passes through unencrypted, because encrypting
+what GitHub already discloses would hide it from the reader for nothing. A
+temporary private fork is reported in clear for the same reason: no field of one
+names the defect.
+
+### What a key has to be
+
+A dispatch that names a key the run will not accept is refused before any
+request to GitHub, so a weak key stops the run rather than sealing a result to
+it. The checks, in the order they run:
+
+| Check | What it proves |
+|---|---|
+| The `rcpk1` prefix and base64url | It is a key and not something else pasted |
+| 1216 bytes | A paste was not truncated |
+| The ML-KEM half, by the library | Every one of its 768 coefficients falls below the modulus. Of 2000 halves of random bytes the library accepted none |
+| The X25519 half, by attempting an exchange | It is not a point of small order, which would leave that half of the hybrid contributing nothing |
+| At least 192 distinct byte values | It is not one of the low-valued halves the modulus check does admit. A generated key holds 246 to 256 |
+
+Only the last is a heuristic, and it guards the post-quantum half: an all-zero
+ML-KEM half beside a generated X25519 half passes every sound check.
+
+### The algorithm
+
+HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)) in base mode,
+with hybrid **ML-KEM-768 + X25519** key encapsulation, HKDF-SHA256 and
+ChaCha20-Poly1305. Every primitive comes from
+[`cryptography`](https://pypi.org/project/cryptography/); nothing here composes
+a construction of its own.
+
+Two choices are worth the words:
+
+- **The KEM is hybrid.** A ciphertext written into a public run's log stays
+  there, so it has to resist somebody who keeps it until there is a quantum
+  computer to read it with. The X25519 half keeps the classical guarantee that
+  ML-KEM alone would give up.
+- **The advisory is bound into the key schedule.** A ciphertext cut from one
+  advisory's result and pasted under another's identifier fails to open rather
+  than being read as that advisory's text.
+
+The recipient's key is not used on the advisory's text. The KEM encapsulates a
+fresh symmetric key and ChaCha20-Poly1305 encrypts the text under that, so the
+public-key operation runs once on a fixed-size secret. The ciphertext is
+therefore 1136 bytes longer than its plaintext at every size, and a megabyte
+seals in about four milliseconds.
 
 ## Setting it up
 
@@ -113,7 +205,8 @@ gh api -X POST repos/khai-slop-labs/remote-control-pnpm/actions/workflows/adviso
 ```
 
 The run's result is JSON, written to the job summary and uploaded as the `result`
-artifact. [`AGENTS.md`](AGENTS.md) is the agent-facing procedure: how to find the
+artifact. Pass `inputs[recipient]` to receive an embargoed advisory's fields
+encrypted; see [Reading an embargoed advisory](#reading-an-embargoed-advisory). [`AGENTS.md`](AGENTS.md) is the agent-facing procedure: how to find the
 run a dispatch started, how to read its result, and how to tell a refusal from a
 fault.
 
@@ -185,8 +278,9 @@ through [`tools/lib/secrets.py`](tools/lib/secrets.py):
 | `pre-push`   | every commit the push would send, message and added lines |
 
 It looks for a GitHub token by any of its documented prefixes, an npm token, an
-AWS access key identifier, a PEM private key header, and a credential inside a
-URL, which is the shape a git remote cloned with a token has. A prefix alone is
+AWS access key identifier, a PEM private key header, a recipient private key
+from `tools/keygen.py`, and a credential inside a URL, which is the shape a git
+remote cloned with a token has. A prefix alone is
 not a finding, so this repository's own prose about the prefixes passes; a
 finding needs the prefix and a secret-shaped run behind it.
 

@@ -6,31 +6,49 @@ names the defect, and its affected products name the package and the versions,
 which together are the thing the embargo exists to hold. Writing that into a
 public run would disclose it, and no later edit of the log takes it back.
 
-So the projection turns on two facts, and on nothing a dispatch can say:
+So the projection turns on these facts, and on nothing a dispatch can say
+except the key it names:
 
 - The control repository being private. Then the log is as closed as the
   advisory, and the record passes whole.
 - The advisory being published. Then GitHub has already disclosed every field,
   and the record passes whole for that reason instead.
+- A recipient key having been dispatched. Then the embargoed fields are sealed
+  to it, as one base64url string beside the fields that were never private.
+  Whoever holds the matching private key reads them with `tools/decrypt.py`, and
+  the log holds ciphertext for everyone else.
 
-Any other advisory is cut to `OPEN_FIELDS`, which say that it exists and where
-its page is, and say nothing about what it is.
+An advisory that is none of those is cut to `OPEN_FIELDS`, which say that it
+exists and where its page is, and say nothing about what it is.
+
+What stays in clear, in every case, is everything that was already public:
+`OPEN_FIELDS`, and the names of the fields that were sealed. The names are the
+same for every advisory GitHub serves, so they disclose nothing, and a run whose
+result is unreadable is far harder to diagnose without them.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
+
+from cryptography.hazmat.primitives import hpke
+
+from . import sealed
+from .errors import Fault
 
 PUBLISHED = "published"
 
 OPEN_FIELDS = ("ghsa_id", "state", "created_at", "updated_at", "html_url")
 """The fields an embargoed advisory may show in a log that anyone can read."""
 
+SEALED_NOTE = "sealed"
 REDACTED_NOTE = "redacted"
 REDACTED_REASON = (
     "This advisory is not published and the control repository is not private, "
-    "so only its identifier and its page are shown. Read it on GitHub, or make "
-    "the control repository private."
+    "so only its identifier and its page are shown. Dispatch a recipient key to "
+    "receive the rest encrypted, read it on GitHub, or make the control "
+    "repository private."
 )
 
 
@@ -39,15 +57,53 @@ def is_published(advisory: Mapping[str, object]) -> bool:
     return advisory.get("state") == PUBLISHED
 
 
-def project(advisory: Mapping[str, object], *, control_is_private: bool) -> Mapping[str, object]:
+def project(
+    advisory: Mapping[str, object],
+    *,
+    control_is_private: bool,
+    recipient: hpke.MLKEM768X25519PublicKey | None = None,
+) -> Mapping[str, object]:
     """The advisory as this run may report it."""
     if control_is_private or is_published(advisory):
         return advisory
     cut: dict[str, object] = {name: advisory[name] for name in OPEN_FIELDS if name in advisory}
-    cut[REDACTED_NOTE] = REDACTED_REASON
+    embargoed = {name: value for name, value in advisory.items() if name not in OPEN_FIELDS}
+    if recipient is None or not embargoed:
+        cut[REDACTED_NOTE] = REDACTED_REASON
+        return cut
+    cut[SEALED_NOTE] = _seal(embargoed, advisory, recipient)
     return cut
 
 
 def was_redacted(reported: Mapping[str, object]) -> bool:
     """Whether `project` cut this record, so a caller can say so in its own words."""
     return REDACTED_NOTE in reported
+
+
+def was_sealed(reported: Mapping[str, object]) -> bool:
+    """Whether `project` encrypted this record's embargoed fields."""
+    return SEALED_NOTE in reported
+
+
+def _seal(
+    embargoed: Mapping[str, object],
+    advisory: Mapping[str, object],
+    recipient: hpke.MLKEM768X25519PublicKey,
+) -> Mapping[str, object]:
+    """The embargoed fields as the one object a reader decrypts.
+
+    The advisory's identifier is what the ciphertext is bound to, so an advisory
+    served without one cannot be sealed. That is a shape GitHub does not
+    document, and sealing to an unbound label instead would let a ciphertext be
+    moved between advisories undetected.
+    """
+    identifier = advisory.get("ghsa_id")
+    if not isinstance(identifier, str) or not identifier:
+        raise Fault("GitHub served an advisory with no ghsa_id, which nothing here can seal to")
+    plaintext = json.dumps(embargoed, sort_keys=True).encode()
+    return {
+        "scheme": sealed.SCHEME,
+        "ghsa_id": identifier,
+        "fields": sorted(embargoed),
+        "ciphertext": sealed.seal(plaintext, recipient, identifier),
+    }

@@ -10,15 +10,37 @@ procedure.
 
 You need `actions: write` on this repository. You need nothing on `pnpm/pnpm`.
 
+### 0. Generate a key, if you want to read an advisory that is not published
+
+This repository is public, so a run's log is public. An embargoed advisory's
+fields reach you encrypted or not at all. Generate the pair first:
+
+```bash
+just keygen /tmp/advisory-key > /tmp/public-key.txt
+```
+
+Keep the private key out of your own output. Do not `cat` it, do not pass it to
+a command whose output you will read, and do not put it in a commit. The public
+key is the one you dispatch and the one you may print.
+
+Skip this step for a published advisory, for `advisory-request-cve` and for
+`advisory-fork-create`: none of them has an embargoed field to seal, and sealing
+what is already public would only make the run harder to read.
+
 ### 1. Dispatch
 
 ```bash
 gh api -X POST repos/khai-slop-labs/remote-control-pnpm/actions/workflows/advisory-get.yaml/dispatches \
-  -f ref=master -f 'inputs[ghsa]=GHSA-xxxx-xxxx-xxxx'
+  -f ref=master -f 'inputs[ghsa]=GHSA-xxxx-xxxx-xxxx' \
+  -f "inputs[recipient]=$(cat /tmp/public-key.txt)"
 ```
 
 A dispatch answers `204` with no body, so it tells you nothing about the run it
 started. Note the time before you send it.
+
+A key the run will not accept is refused before any request to GitHub, so a bad
+paste costs you a run and discloses nothing. Generate the key; do not compose
+one.
 
 ### 2. Find the run
 
@@ -49,6 +71,20 @@ gh api repos/khai-slop-labs/remote-control-pnpm/actions/artifacts/ARTIFACT_ID/zi
 The job summary holds the same JSON in a fenced block, and the log holds it
 between a pair of `::stop-commands::` markers. Either is a fallback; neither is
 easier to parse.
+
+### 4. Open the sealed fields
+
+A record whose embargoed fields were sealed carries a `sealed` object in place of
+them, holding the scheme, the advisory's identifier, the names of the fields and
+one base64url string. The clear part of the record is beside it.
+
+```bash
+just decrypt result.json /tmp/advisory-key
+```
+
+That prints the record as it would have been reported had nothing been
+embargoed. A record carrying `redacted` instead was reported to a run that was
+dispatched without a key; dispatch again with one.
 
 ## Reading an outcome
 
@@ -115,6 +151,10 @@ advisory list with nothing in it. That is what the last line is for.
 - [`tools/lib/`](tools/lib) holds one module per concern. Read the docstring
   before changing one: each says what it is for and, where it matters, what went
   wrong without it.
+- [`tools/keygen.py`](tools/keygen.py) and
+  [`tools/decrypt.py`](tools/decrypt.py) are the two local commands. They run on
+  your machine and never in a workflow, which is the whole point: the private key
+  exists only where you generated it.
 - [`tools/githook.py`](tools/githook.py) is what [`.githooks/`](.githooks) runs.
 - [`tests/`](tests) holds one file per module, plus
   [`tests/test_workflows.py`](tests/test_workflows.py), which holds the workflow
@@ -130,6 +170,12 @@ fails the tests rather than shipping a half-wired control.
 Before writing it, say what it discloses and what it cannot take back. A
 capability that discloses nothing and is reversible belongs here. One that does
 either belongs in a browser.
+
+Then say whether its result can carry an embargoed advisory's fields. If it can,
+it takes a `recipient` input and its name goes in `SEALING` in
+[`tests/test_workflows.py`](tests/test_workflows.py). If it cannot, it takes no
+such input and the workflow's header comment says why, because an input a
+capability ignores reads as encryption that is not happening.
 
 ### Before committing
 
@@ -152,8 +198,8 @@ history afterwards does not take it back. Three hooks scan for a credential:
 `pre-commit` reads the staged patch, `commit-msg` reads the message, and
 `pre-push` reads every commit the push would send. They look for a GitHub token
 by any of its documented prefixes, an npm token, an AWS access key identifier, a
-PEM private key header, and a credential inside a URL, which is the shape your
-own checkout's remote has.
+PEM private key header, a recipient private key from `tools/keygen.py`, and a
+credential inside a URL, which is the shape your own checkout's remote has.
 
 If one fires:
 

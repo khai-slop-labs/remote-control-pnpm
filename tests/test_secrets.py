@@ -10,6 +10,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
+from lib import keypair, keyprefix
 from lib.secrets import PREFIXED, findings, report
 
 BODY = "A1b2C3d4E5f6G7h8I9j0"
@@ -116,3 +117,48 @@ class Report(unittest.TestCase):
         printed = report(findings(f"{token} and again {token}"))
         assert printed is not None
         self.assertEqual(printed.count("a GitHub personal access token"), 1)
+
+
+class ARecipientKey(unittest.TestCase):
+    """The key `tools/keygen.py` writes, which a commit must never carry.
+
+    `tools/keygen.py` refuses a destination inside this repository and
+    `.gitignore` names the default file, so this is the third of three guards.
+    """
+
+    def test_the_private_key_is_found(self) -> None:
+        found = findings(keypair.generate().private_key)
+        self.assertEqual([finding.kind for finding in found], ["a remote control private key"])
+
+    def test_the_finding_shows_the_prefix_and_not_the_key(self) -> None:
+        private_key = keypair.generate().private_key
+        shown = findings(private_key)[0].shown
+        self.assertTrue(shown.startswith(keyprefix.PRIVATE))
+        self.assertNotIn(shown.rstrip("…"), private_key[len(shown) :])
+
+    def test_it_is_found_inside_a_line_of_prose(self) -> None:
+        """A key pasted into a message sits among other words."""
+        private_key = keypair.generate().private_key
+        found = findings(f"the key I generated was {private_key} and it works")
+        self.assertEqual(len(found), 1)
+
+    def test_a_base64url_key_whose_body_holds_a_hyphen_is_still_found(self) -> None:
+        """The body is base64url, which `SECRET_CHARACTERS` leaves `-` out of.
+
+        A key whose first hyphen falls early would otherwise be missed, and the
+        first one falls within 64 characters more often than not.
+        """
+        for _ in range(32):
+            private_key = keypair.generate().private_key
+            body = private_key[len(keyprefix.PRIVATE) :]
+            if "-" not in body[:64]:
+                continue
+            with self.subTest(hyphen=body.index("-")):
+                self.assertEqual(len(findings(private_key)), 1)
+
+    def test_the_public_key_is_not_a_finding_because_it_is_meant_to_be_published(self) -> None:
+        self.assertEqual(findings(keypair.generate().public_key), [])
+
+    def test_the_prefix_alone_is_not_a_finding(self) -> None:
+        """So this repository's own prose about the prefix passes the hooks."""
+        self.assertEqual(findings(f"a key starts {keyprefix.PRIVATE}"), [])

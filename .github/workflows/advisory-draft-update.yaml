@@ -6,6 +6,11 @@
 #
 # The payload may not carry a state. Publishing is a state change, and leaving
 # the field out of the writable set is what stops a write from becoming one.
+#
+# An embargoed result is sealed to the recipient key this is dispatched with,
+# and cut to the advisory's identifier when it is dispatched without one. The
+# key is public: it encrypts, and only the private key that `tools/keygen.py`
+# kept can decrypt, so naming it in a public dispatch discloses nothing.
 name: advisory draft-update
 
 on:
@@ -18,6 +23,11 @@ on:
       fields:
         description: 'A JSON object of the fields to change. See the README for which fields are written from here.'
         required: true
+        type: string
+
+      recipient:
+        description: 'A recipient key from tools/keygen.py, to receive the embargoed fields encrypted'
+        required: false
         type: string
 
 permissions:
@@ -41,6 +51,7 @@ jobs:
       RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
       RC_GHSA: ${{ inputs.ghsa }}
       RC_FIELDS: ${{ inputs.fields }}
+      RC_RECIPIENT: ${{ inputs.recipient }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/capability

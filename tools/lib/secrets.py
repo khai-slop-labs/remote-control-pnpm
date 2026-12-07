@@ -28,9 +28,11 @@ import string
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from . import keyprefix
 from .take import take_literal, take_until, take_while
 
 SECRET_CHARACTERS = frozenset(string.ascii_letters + string.digits + "_")
+BASE64URL_CHARACTERS = frozenset(string.ascii_letters + string.digits + "-_")
 SHOWN_CHARACTERS = 4
 PEM_OPENING = "-----BEGIN"
 PEM_CLOSING = "PRIVATE KEY-----"
@@ -46,6 +48,13 @@ class Kind:
     name: str
     prefix: str
     minimum: int
+    characters: frozenset[str] = SECRET_CHARACTERS
+    """What the secret after the prefix is spelled with. Defaults to `SECRET_CHARACTERS`.
+
+    A kind whose secret is base64url needs `BASE64URL_CHARACTERS`, which the
+    default omits `-` from: adding that character to every kind would read
+    `npm_install-some-package` in a commit message as a token.
+    """
 
 
 PREFIXED = (
@@ -57,6 +66,7 @@ PREFIXED = (
     Kind("a GitHub fine-grained personal access token", "github_pat_", 20),
     Kind("an npm access token", "npm_", 20),
     Kind("an AWS access key identifier", "AKIA", 16),
+    Kind("a remote control private key", keyprefix.PRIVATE, 64, BASE64URL_CHARACTERS),
 )
 """The shapes a credential pasted into this repository would most likely have."""
 
@@ -134,7 +144,7 @@ def _take_prefixed(text: str, kind: Kind) -> tuple[Finding, str] | None:
     if opening is None:
         return None
     _, rest = opening
-    body = take_while(rest, SECRET_CHARACTERS)
+    body = take_while(rest, kind.characters)
     if body is None or len(body[0]) < kind.minimum:
         return None
     return Finding(kind=kind.name, shown=f"{kind.prefix}{body[0][:SHOWN_CHARACTERS]}…"), body[1]

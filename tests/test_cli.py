@@ -6,6 +6,7 @@ import unittest
 from unittest import mock
 
 import advisory
+from lib import keypair
 from lib.errors import Fault, Refused
 from lib.target import DEFAULT
 
@@ -48,6 +49,24 @@ class Settings(unittest.TestCase):
 
     def test_a_repository_this_remote_control_does_not_serve_is_refused(self) -> None:
         with mock.patch.dict("os.environ", {**ENVIRONMENT, advisory.REPOSITORY: "attacker/repo"}, clear=True):
+            with self.assertRaises(Refused):
+                advisory.capabilities()
+
+
+class Recipient(unittest.TestCase):
+    def test_no_key_named_is_no_recipient_rather_than_a_refusal(self) -> None:
+        with mock.patch.dict("os.environ", ENVIRONMENT, clear=True):
+            self.assertIsNone(advisory.capabilities().recipient)
+
+    def test_a_generated_key_is_read(self) -> None:
+        named = {**ENVIRONMENT, advisory.RECIPIENT: keypair.generate().public_key}
+        with mock.patch.dict("os.environ", named, clear=True):
+            self.assertIsNotNone(advisory.capabilities().recipient)
+
+    def test_a_key_that_was_not_generated_is_refused_before_any_request(self) -> None:
+        """So a weak key stops the run rather than sealing a result to it."""
+        named = {**ENVIRONMENT, advisory.RECIPIENT: "rcpk1" + "A" * 1622}
+        with mock.patch.dict("os.environ", named, clear=True):
             with self.assertRaises(Refused):
                 advisory.capabilities()
 

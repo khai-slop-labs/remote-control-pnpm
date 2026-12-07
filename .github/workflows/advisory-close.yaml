@@ -3,6 +3,11 @@
 # Closing discloses nothing: an unpublished advisory was never public, and a
 # closed one stays that way. Refused on a published advisory, which this
 # remote control does not touch.
+#
+# An embargoed result is sealed to the recipient key this is dispatched with,
+# and cut to the advisory's identifier when it is dispatched without one. The
+# key is public: it encrypts, and only the private key that `tools/keygen.py`
+# kept can decrypt, so naming it in a public dispatch discloses nothing.
 name: advisory close
 
 on:
@@ -11,6 +16,11 @@ on:
       ghsa:
         description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx'
         required: true
+        type: string
+
+      recipient:
+        description: 'A recipient key from tools/keygen.py, to receive the embargoed fields encrypted'
+        required: false
         type: string
 
 permissions:
@@ -33,6 +43,7 @@ jobs:
       RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
       RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
       RC_GHSA: ${{ inputs.ghsa }}
+      RC_RECIPIENT: ${{ inputs.recipient }}
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/capability

@@ -5,6 +5,9 @@
 # public, so the request adds an identifier and discloses nothing. On an
 # unpublished advisory the same call would be a disclosure, which is why the
 # state is checked here rather than assumed of the caller.
+#
+# There is no recipient input, because the advisory this reports is published by
+# the condition above, so there is nothing embargoed for a key to seal.
 name: advisory request-cve
 
 on:

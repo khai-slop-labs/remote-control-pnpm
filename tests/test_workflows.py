@@ -156,3 +156,53 @@ def _value(text: str, key: str) -> str:
     if len(found) != 1:
         raise AssertionError(f"{key} appears {len(found)} times in the shared action")
     return found[0]
+
+
+SEALING = frozenset({"list", "get", "draft-create", "draft-update", "close"})
+"""The capabilities whose result can carry an embargoed advisory's fields.
+
+The other two cannot, and so carry no recipient input: `request-cve` is refused
+unless the advisory is published, and `fork-create` reports a fork's location
+rather than an advisory.
+"""
+
+RECIPIENT_INPUT = "recipient:"
+RECIPIENT_ENVIRONMENT = "RC_RECIPIENT: ${{ inputs.recipient }}"
+
+
+class TheRecipientKey(unittest.TestCase):
+    def test_every_capability_that_can_seal_takes_one(self) -> None:
+        for path in capability_files():
+            command = command_of(path)
+            with self.subTest(capability=command):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual(RECIPIENT_INPUT in text, command in SEALING)
+
+    def test_no_other_capability_takes_one(self) -> None:
+        """An input a capability ignores would read as sealing that does not happen."""
+        for path in capability_files():
+            command = command_of(path)
+            if command in SEALING:
+                continue
+            with self.subTest(capability=command):
+                self.assertNotIn("RC_RECIPIENT", path.read_text(encoding="utf-8"))
+
+    def test_it_reaches_the_capability_under_the_name_the_entry_point_reads(self) -> None:
+        for path in capability_files():
+            if command_of(path) not in SEALING:
+                continue
+            with self.subTest(capability=command_of(path)):
+                self.assertIn(RECIPIENT_ENVIRONMENT, path.read_text(encoding="utf-8"))
+
+    def test_the_sealing_capabilities_are_ones_this_remote_control_has(self) -> None:
+        self.assertTrue(SEALING <= set(COMMANDS))
+
+    def test_it_is_not_required_so_a_dispatch_may_leave_it_out(self) -> None:
+        """Without a key the result is cut, which is a usable answer, not an error."""
+        for path in capability_files():
+            if command_of(path) not in SEALING:
+                continue
+            lines = path.read_text(encoding="utf-8").split("\n")
+            start = lines.index(f"      {RECIPIENT_INPUT}")
+            with self.subTest(capability=command_of(path)):
+                self.assertIn("        required: false", lines[start : start + 4])

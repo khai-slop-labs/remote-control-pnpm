@@ -17,12 +17,12 @@ import json
 import sys
 from collections.abc import Callable, Mapping
 
-from lib import env, ghsa, result, target
+from lib import env, ghsa, recipient, result, target
 from lib.advisories import Capabilities
 from lib.console import say
 from lib.errors import Fault, Refused
 from lib.github import Client, urllib_transport
-from lib.redaction import was_redacted
+from lib.redaction import was_redacted, was_sealed
 
 TOKEN = "RC_TOKEN"
 REPOSITORY = "RC_REPOSITORY"
@@ -30,6 +30,7 @@ CONTROL_PRIVATE = "RC_CONTROL_PRIVATE"
 GHSA = "RC_GHSA"
 STATE = "RC_STATE"
 FIELDS = "RC_FIELDS"
+RECIPIENT = "RC_RECIPIENT"
 
 REFUSED = 1
 FAULT = 3
@@ -88,10 +89,12 @@ def _fields() -> Mapping[str, object]:
 
 def capabilities() -> Capabilities:
     """What the workflow set, read once."""
+    named = env.optional(RECIPIENT)
     return Capabilities(
         client=Client(token=env.required(TOKEN), transport=urllib_transport),
         repository=target.parse(env.optional(REPOSITORY)),
         control_is_private=env.flag(CONTROL_PRIVATE),
+        recipient=recipient.parse(named) if named else None,
     )
 
 
@@ -110,7 +113,12 @@ def main(argv: list[str] | None = None) -> int:
         say(f"FAULT: {fault}")
         return FAULT
     if was_redacted(reported):
-        say("the result is cut: this advisory is embargoed and this run's log is not private")
+        say(
+            "the result is cut: this advisory is embargoed and this run's log is not private. "
+            f"Dispatch a {RECIPIENT.lower()} key to receive the rest encrypted"
+        )
+    if was_sealed(reported):
+        say("the embargoed fields are sealed; open them with tools/decrypt.py")
     result.report(reported, result.Destination.from_environment())
     return 0
 

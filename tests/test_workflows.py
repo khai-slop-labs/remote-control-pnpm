@@ -14,7 +14,6 @@ from pathlib import Path
 
 from advisory import COMMANDS
 from lib.layout import repository_root, workflows
-from lib.result import SENTINEL
 
 CAPABILITY_PREFIX = "advisory-"
 REPOSITORY = "khai-slop-labs/remote-control-pnpm"
@@ -123,8 +122,37 @@ class NothingPublishes(unittest.TestCase):
 
 
 class TheSharedAction(unittest.TestCase):
-    def test_checks_for_the_fixed_last_line_the_capability_writes(self) -> None:
-        self.assertIn(SENTINEL, (repository_root() / ACTION).read_text())
+    """The shell in this repository is one command, and it is in this file.
 
-    def test_switches_workflow_commands_off_around_an_advisory_it_prints(self) -> None:
-        self.assertIn("::stop-commands::", (repository_root() / ACTION).read_text())
+    Everything the step used to do in shell is in `lib/result.py`, under mypy
+    and `tests/test_result.py`. What is left has to stay one command, because a
+    second line of it would be shell that nothing checks again.
+    """
+
+    def test_its_one_command_is_the_entry_point(self) -> None:
+        self.assertEqual(_run_lines(), ['run: python3 tools/advisory.py "$RC_COMMAND"'])
+
+    def test_it_holds_none_of_the_shell_that_had_to_stay_as_written(self) -> None:
+        text = (repository_root() / ACTION).read_text()
+        body = text.split("runs:", 1)[1]
+        for construct in ("set -", "if [", "exit ", "$(", "tail ", "cat "):
+            with self.subTest(construct=construct):
+                self.assertNotIn(construct, body)
+
+    def test_the_artifact_is_the_file_the_capability_was_told_to_write(self) -> None:
+        text = (repository_root() / ACTION).read_text()
+        self.assertEqual(_value(text, "RC_RESULT:"), _value(text, "path:"))
+
+
+def _run_lines() -> list[str]:
+    """Every `run:` line of the shared action, stripped."""
+    lines = (repository_root() / ACTION).read_text().split("\n")
+    return [line.strip() for line in lines if line.strip().startswith("run:")]
+
+
+def _value(text: str, key: str) -> str:
+    """The one value given for `key`, which has to be given exactly once."""
+    found = [line.strip().removeprefix(key).strip() for line in text.split("\n") if line.strip().startswith(key)]
+    if len(found) != 1:
+        raise AssertionError(f"{key} appears {len(found)} times in the shared action")
+    return found[0]

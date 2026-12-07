@@ -1,10 +1,15 @@
-"""Which commits a push would send, and whether their messages hold.
+"""Which commits a push would send, and whether each of them may be published.
 
 `commit-msg` can be bypassed and can be missed. `git commit --no-verify` skips
 it, a clone that has not run `just install-git-hooks` never had it, and a
 rebase, a cherry-pick, an amend of an older commit and a merge all write
 messages without calling it. So the same checks run again at the push, which is
 the last moment a message can be rewritten without rewriting published history.
+
+A push is the last moment content can be stopped, so each commit's message and
+added lines are scanned for a credential. That scan cannot live in `commit-msg`
+alone, which is handed a message and never sees a file, and `pre-commit` can be
+skipped with the same flag that skips `commit-msg`.
 
 The report names every commit that failed rather than stopping at the first,
 because the fix is an interactive rebase and whoever is about to do one wants
@@ -16,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from . import patch, secrets
 from .commit_checks import CHECKS
 from .commit_message import from_stored
 from .gitcmd import git_output
@@ -67,17 +73,28 @@ def message(repo: Path, revision: str) -> str:
     return git_output(["log", "-1", "--format=%B", revision], cwd=repo)
 
 
+def published(repo: Path, revision: str) -> str:
+    """Everything one commit would publish: its message, and the lines it adds.
+
+    A merge commit shows no patch of its own here, and adds no content of its
+    own either, so there is nothing of it left unscanned.
+    """
+    shown = git_output(["show", "--format=", "--no-color", "--no-ext-diff", revision], cwd=repo)
+    return f"{message(repo, revision)}\n{patch.added(shown)}"
+
+
 def subject(repo: Path, revision: str) -> str:
     """The one-line summary git shows for a commit, for naming it in a report."""
     return git_output(["log", "-1", "--format=%s", revision], cwd=repo).strip()
 
 
 def failures(repo: Path, lines: Iterable[str]) -> list[tuple[str, str, str]]:
-    """Every commit a push would send whose message a check rejects.
+    """Every commit a push would send that a check rejects.
 
     Each entry is the commit, its subject, and the first report against it. A
-    commit is listed once: the reports after the first are about a message that
-    is being rewritten anyway.
+    commit is listed once: the reports after the first are about a commit that
+    is being rewritten anyway. The credential scan runs before the message
+    checks, because a leak is the one finding that a rewrite alone does not fix.
     """
     found: list[tuple[str, str, str]] = []
     seen: set[str] = set()
@@ -86,6 +103,10 @@ def failures(repo: Path, lines: Iterable[str]) -> list[tuple[str, str, str]]:
             if revision in seen:
                 continue
             seen.add(revision)
+            leaked = secrets.report(secrets.findings(published(repo, revision)))
+            if leaked is not None:
+                found.append((revision, subject(repo, revision), leaked))
+                continue
             stored = from_stored(message(repo, revision))
             if not stored.subject:
                 continue

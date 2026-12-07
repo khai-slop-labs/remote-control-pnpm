@@ -25,9 +25,13 @@ fix-python:
     {{ python }} -m ruff check --fix
     {{ python }} -m ruff format
 
+# Check the git hooks, which are the only shell this repository holds
+check-shell:
+    shellcheck -x .githooks/*
+
 # Run the unit tests, or only those whose name holds the pattern
 test pattern="":
     {{ python }} tools/run_tests.py {{ pattern }}
 
 # Every check
-check: check-python test
+check: check-python check-shell test

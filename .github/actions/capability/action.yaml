@@ -1,5 +1,14 @@
 name: capability
-description: Run one advisory capability, report its result, and check its fixed last line.
+description: Run one advisory capability and report its result.
+
+# The step below is one command on purpose. Everything it used to do in shell
+# (capturing the result, echoing it with workflow commands switched off, fencing
+# it into the step summary, mapping the exit status) is in `tools/lib/result.py`,
+# where mypy reads it and `tests/test_result.py` exercises it. None of that was
+# checked by anything while it was a shell script inside this file, and one of
+# its lines had to stay exactly as written: `set -uo pipefail` without `-e`,
+# because `-e` aborts the step at the capability's own non-zero exit, before the
+# result is read. Shell that must not be tidied does not belong in YAML.
 
 inputs:
   command:
@@ -19,40 +28,9 @@ runs:
         # The caller's own input, carried through the environment like every
         # other value, so that no step body here holds an expression at all.
         RC_COMMAND: ${{ inputs.command }}
-      run: |
-        set -uo pipefail
-        out="$RUNNER_TEMP/result.json"
-        python3 tools/advisory.py "$RC_COMMAND" > "$out"
-        code=$?
-
-        # The result can quote an advisory, and a summary or a description is
-        # text somebody else wrote. Printed plainly, a line of it that began
-        # with `::` would be read by the runner as a workflow command: it could
-        # mask a value, set an output, or add to the path. Switching commands
-        # off around the result leaves it as text.
-        stop="stop-$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-        echo "::stop-commands::$stop"
-        cat "$out"
-        echo "::$stop::"
-
-        {
-          echo '```json'
-          cat "$out"
-          echo '```'
-        } >> "$GITHUB_STEP_SUMMARY"
-
-        if [ "$code" -ne 0 ]; then
-          echo "the capability stopped: exit $code. The reason is on stderr, above."
-          exit "$code"
-        fi
-
-        # An exit of zero is not evidence. A step whose program was killed, or
-        # whose output went elsewhere, exits zero with an empty result, and a
-        # caller reading that would take it for an empty answer.
-        if [ "$(tail -n 1 "$out")" != "REMOTE CONTROL OK" ]; then
-          echo "FAULT: the capability exited zero without saying REMOTE CONTROL OK; nothing was answered"
-          exit 1
-        fi
+        # Where the capability writes the copy the next step uploads.
+        RC_RESULT: ${{ runner.temp }}/result.json
+      run: python3 tools/advisory.py "$RC_COMMAND"
 
     - uses: actions/upload-artifact@v4
       if: always()

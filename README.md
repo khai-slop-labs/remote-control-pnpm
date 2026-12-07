@@ -121,8 +121,18 @@ fault.
 
 Each capability workflow is a dispatch, a fork guard, `permissions: contents: read`,
 an `env:` block, and the one composite action in
-[`.github/actions/capability`](.github/actions/capability). It runs no shell of
-its own, so every line of shell here is reviewed once.
+[`.github/actions/capability`](.github/actions/capability). The action is one
+command, `python3 tools/advisory.py`, and the workflows run no shell at all.
+
+That is deliberate. Capturing the result, printing it without the runner reading
+it as a command, fencing it into the step summary and mapping the exit status
+were twenty lines of shell inside the action, checked by no typechecker, no
+linter and no test. One of those lines had to stay exactly as written:
+`set -uo pipefail` without `-e`, because `-e` aborts the step at the
+capability's own non-zero exit, before the result is read at all. A tidying pass
+that adds the missing letter turns every refusal into a bare failed step. The
+logic is in [`tools/lib/result.py`](tools/lib/result.py) now, under mypy and
+[`tests/test_result.py`](tests/test_result.py).
 
 Four properties cannot be checked by reading one file, and
 [`tests/test_workflows.py`](tests/test_workflows.py) checks them instead:
@@ -145,6 +155,10 @@ just check-python
 ```
 
 ```bash
+just check-shell
+```
+
+```bash
 just test
 ```
 
@@ -152,12 +166,41 @@ just test
 just check
 ```
 
-Install the git hooks once per checkout. They run the commit-message checks that
-`pre-push` would otherwise find after the fact:
+Install the git hooks once per checkout:
 
 ```bash
 just install-git-hooks
 ```
+
+### Not publishing a credential by accident
+
+This repository is public, so a commit is a publication, and the thing most
+likely to be published by accident is a token. All three hooks scan for one,
+through [`tools/lib/secrets.py`](tools/lib/secrets.py):
+
+| Hook         | Reads                                                    |
+| ------------ | -------------------------------------------------------- |
+| `pre-commit` | the staged patch, while the fix is still `git reset`     |
+| `commit-msg` | the message being written                                |
+| `pre-push`   | every commit the push would send, message and added lines |
+
+It looks for a GitHub token by any of its documented prefixes, an npm token, an
+AWS access key identifier, a PEM private key header, and a credential inside a
+URL, which is the shape a git remote cloned with a token has. A prefix alone is
+not a finding, so this repository's own prose about the prefixes passes; a
+finding needs the prefix and a secret-shaped run behind it.
+
+Two properties are worth knowing before you meet one:
+
+- **The report never prints the value.** It names the kind and shows the prefix.
+  Printing the whole thing would copy it into a terminal and a scrollback.
+- **Only added lines are scanned.** A patch that takes a token *out* of a file
+  carries it on the removed lines, and rejecting that patch would leave no way
+  to fix a leak except turning every check off.
+
+There is no way to mark a credential as intended. GitHub's own push protection
+scans a public repository's pushes for the same shapes; this answers first,
+locally, and names the line.
 
 - [`tools/advisory.py`](tools/advisory.py) is the entry point the workflows call.
   It reads its one subcommand from the command line and every value from the

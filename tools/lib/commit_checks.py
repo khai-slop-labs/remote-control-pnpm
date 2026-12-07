@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from . import github_text
+from . import github_text, secrets
 from .commit_message import CommitMessage
 
 SUBJECT_LIMIT = 72
@@ -19,6 +19,11 @@ REPOSITORY = "khai-slop-labs/remote-control-pnpm"
 
 def _listed(items: list[str]) -> str:
     return "\n".join(f"    {item}" for item in items)
+
+
+def credentials(message: CommitMessage) -> str | None:
+    """Reject a message that would publish a token, a key, or a URL carrying one."""
+    return secrets.report(secrets.findings(message.text))
 
 
 def bare_issue_references(message: CommitMessage) -> str | None:
@@ -135,6 +140,7 @@ If a longer subject is genuinely warranted, re-run the commit with
 commit-message checks still apply."""
 
 
-CHECKS = (bare_issue_references, bare_mentions, multiline_subject, subject_length)
-"""Run in this order, so that the subject is known to be one line before its
-length is measured."""
+CHECKS = (credentials, bare_issue_references, bare_mentions, multiline_subject, subject_length)
+"""Run in this order. The credential check is first because a leak is the most
+urgent thing to report and the only one that cannot be undone by rewriting the
+commit. The subject is known to be one line before its length is measured."""

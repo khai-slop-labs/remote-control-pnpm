@@ -98,6 +98,10 @@ advisory list with nothing in it. That is what the last line is for.
   this repository and the capabilities are the only thing that reads it.
 - **Do not widen a permission to get a run to pass.** A capability workflow asks
   for `contents: read` and that is all any of them needs.
+- **Do not put shell back into the action.** Its step is one command because
+  everything it used to do in shell was checked by nothing, and one of its lines
+  had to stay exactly as written. Logic belongs in
+  [`tools/lib/`](tools/lib), under mypy and a test.
 - **Do not write an advisory's text into a commit, an issue, or a file here.**
   This repository is the control, not the record.
 
@@ -133,12 +137,41 @@ either belongs in a browser.
 just check
 ```
 
-That is `mypy`, `ruff check`, `ruff format --check` and the tests, which is what
-[`test.yaml`](.github/workflows/test.yaml) runs. Install the hooks once:
+That is `mypy`, `ruff check`, `ruff format --check`, `shellcheck` over the hooks
+and the tests, which is what [`test.yaml`](.github/workflows/test.yaml) runs.
+Install the hooks once:
 
 ```bash
 just install-git-hooks
 ```
+
+### Never publish a credential
+
+This repository is public, so a commit is a publication and rewriting the
+history afterwards does not take it back. Three hooks scan for a credential:
+`pre-commit` reads the staged patch, `commit-msg` reads the message, and
+`pre-push` reads every commit the push would send. They look for a GitHub token
+by any of its documented prefixes, an npm token, an AWS access key identifier, a
+PEM private key header, and a credential inside a URL, which is the shape your
+own checkout's remote has.
+
+If one fires:
+
+1. **Revoke the credential first.** Assume it is compromised: it has been on a
+   disk, in a shell's history and in a hook's input. Do not reorder these steps.
+2. Take it out of the commit, by `git reset`, an amend, or a rebase.
+3. Say what fired, to whoever owns the credential.
+
+Do not pass `--no-verify`, do not edit the hook, and do not look for a way to
+mark the value as intended. There is none, on purpose. If a hook fires on
+something that is genuinely not a credential, say so and leave the commit
+unmade; the fix is a narrower pattern in
+[`tools/lib/secrets.py`](tools/lib/secrets.py) with a test beside it.
+
+Writing *about* a credential's shape is fine. A prefix alone is not a finding,
+so this file naming `ghp_` and `github_pat_` passes. A test that needs a
+token-shaped fixture assembles it from parts, so that no file holds a literal
+its own `pre-commit` would find.
 
 ### Commit messages
 
@@ -163,6 +196,9 @@ every commit a push would send, because a rebase, a cherry-pick, an amend, a
 clone that never installed the hooks and `git commit --no-verify` all write
 messages the first hook never sees. Fix what either one reports; do not pass
 `--no-verify`.
+
+A fifth check runs ahead of these four and is described under "Never publish a
+credential" above.
 
 ### Prose
 

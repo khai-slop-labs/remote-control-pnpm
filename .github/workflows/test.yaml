@@ -40,5 +40,8 @@ jobs:
       - name: Check the types, the lints and the formatting
         run: just check-python
 
+      - name: Check the git hooks
+        run: just check-shell
+
       - name: Run the unit tests
         run: just test

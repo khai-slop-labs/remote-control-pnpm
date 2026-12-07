@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         return FAULT
     if was_redacted(reported):
         say("the result is cut: this advisory is embargoed and this run's log is not private")
-    result.emit(reported)
+    result.report(reported, result.Destination.from_environment())
     return 0
 
 

@@ -19,7 +19,7 @@ class Commands(unittest.TestCase):
     def test_the_capabilities_are_the_ones_the_readme_documents(self) -> None:
         self.assertEqual(
             set(advisory.COMMANDS),
-            {"list", "get", "draft-create", "draft-update", "close", "request-cve"},
+            {"list", "get", "draft-create", "draft-update", "close", "request-cve", "fork-create"},
         )
 
     def test_no_argument_is_a_fault_rather_than_a_default_capability(self) -> None:

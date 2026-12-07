@@ -37,6 +37,20 @@ published, and
 | [`advisory-draft-update`](.github/workflows/advisory-draft-update.yaml)       | Changes the text of an advisory that is not published | The same payloads, and any write to a published advisory          |
 | [`advisory-close`](.github/workflows/advisory-close.yaml)                     | Closes an advisory, which is how a report is declined | A published advisory                                              |
 | [`advisory-request-cve`](.github/workflows/advisory-request-cve.yaml)         | Asks GitHub for a CVE                                | An advisory that is not published yet                             |
+| [`advisory-fork-create`](.github/workflows/advisory-fork-create.yaml)         | Starts the advisory's temporary private fork, or reports the one it has | Nothing: the fork is private, so starting one discloses nothing    |
+
+`advisory-fork-create` is the button on the advisory page, which starts the
+private fork a fix is written in before the advisory is published. It reads the
+advisory before it asks for one, because GitHub documents no answer for a second
+request: the statuses listed for that endpoint are 400, 403, 404 and 422, and
+none of them is named for a fork that already exists. So the capability doubles
+as the way to find the fork of an advisory that has one.
+
+GitHub grants fork creation by **role**, not by token permission: a repository
+administrator, an organization owner, a security manager, a custom role that
+manages security advisories, or the reporter while they are a collaborator on the
+advisory. A run that answers 403 is saying the token's user holds none of those
+on `pnpm/pnpm`, and no permission added to the token will change it.
 
 Publishing, withdrawing, and correcting a published advisory are absent. Each of
 them is read by people and machines the moment it happens, so each is a person's
@@ -63,6 +77,11 @@ So a capability reports an advisory whole in two cases, and in no others:
 
 Any other advisory is cut to its identifier, its state, its timestamps and its
 page, and the run says that it cut it.
+
+A temporary private fork is reported from either mode. No field of one names the
+defect, its name holds only the identifier, which the cut mode shows anyway, and
+the fork itself is private. Cutting it would leave the capability useless in the
+mode this repository is in.
 [`tools/lib/redaction.py`](tools/lib/redaction.py) is the whole rule and
 [`tests/test_redaction.py`](tests/test_redaction.py) is the whole decision.
 

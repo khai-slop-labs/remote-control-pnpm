@@ -79,6 +79,11 @@ advisory list with nothing in it. That is what the last line is for.
   writable set. [`README.md`](README.md) lists the set.
 - **`a CVE is requested only for a published advisory`.** The request would
   disclose an advisory GitHub has not. Wait until it is published.
+- **403 from `advisory-fork-create`.** GitHub grants fork creation by role, not
+  by token permission: an administrator, an organization owner, a security
+  manager, a custom role that manages advisories, or the reporter while they are
+  a collaborator on it. The token's user holds none of those. Do not ask for the
+  token to be widened; say which role is missing.
 - **`the result is cut`** on stderr. The advisory is embargoed and this
   repository is public, so you got its identifier and not its text. Read it on
   GitHub, or ask the owner to make this repository private.

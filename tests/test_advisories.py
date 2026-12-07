@@ -10,8 +10,8 @@ from __future__ import annotations
 import unittest
 
 from fake import Transport, advisory
-from lib.advisories import PER_PAGE, WRITABLE, Capabilities
-from lib.errors import Refused
+from lib.advisories import FORK_FIELDS, PER_PAGE, WRITABLE, Capabilities
+from lib.errors import Fault, Refused
 from lib.github import Client
 
 REPOSITORY = "pnpm/pnpm"
@@ -192,3 +192,105 @@ class Reporting(unittest.TestCase):
         assert isinstance(listed, list)
         self.assertNotIn("summary", listed[0])
         self.assertIn("summary", listed[1])
+
+
+FORK = {
+    "full_name": f"pnpm/pnpm-ghsa-{DRAFT.removeprefix('GHSA-')}",
+    "html_url": f"https://github.com/pnpm/pnpm-ghsa-{DRAFT.removeprefix('GHSA-')}",
+    "clone_url": f"https://github.com/pnpm/pnpm-ghsa-{DRAFT.removeprefix('GHSA-')}.git",
+    "private": True,
+    "default_branch": "main",
+}
+
+
+def with_transport(answers: dict[str, tuple[int, object]], *, private: bool = True) -> tuple[Capabilities, Transport]:
+    """The capabilities and the transport they used, for a test that reads the calls."""
+    transport = Transport(answers=answers)
+    subject = Capabilities(
+        client=Client(token="a-token", transport=transport),
+        repository=REPOSITORY,
+        control_is_private=private,
+    )
+    return subject, transport
+
+
+class TemporaryPrivateFork(unittest.TestCase):
+    def test_a_fork_the_advisory_already_has_is_reported_without_asking_for_another(self) -> None:
+        subject, transport = with_transport(
+            {f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage", private_fork=FORK))}
+        )
+        reported = subject.create_fork(DRAFT)
+        self.assertIs(reported["started"], False)
+        self.assertEqual(reported["clone_url"], FORK["clone_url"])
+        self.assertNotIn(f"POST {BASE}/{DRAFT}/forks", transport.paths())
+
+    def test_one_is_started_for_an_advisory_that_has_none(self) -> None:
+        subject, transport = with_transport(
+            {
+                f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage")),
+                f"POST {BASE}/{DRAFT}/forks": (202, FORK),
+            }
+        )
+        reported = subject.create_fork(DRAFT)
+        self.assertIs(reported["started"], True)
+        self.assertEqual(reported["full_name"], FORK["full_name"])
+        self.assertIn(f"POST {BASE}/{DRAFT}/forks", transport.paths())
+
+    def test_every_shape_github_leaves_undocumented_reads_as_no_fork(self) -> None:
+        undocumented: tuple[object, ...] = (None, {}, {"id": 1}, "a string", [])
+        for value in undocumented:
+            with self.subTest(private_fork=value):
+                subject, transport = with_transport(
+                    {
+                        f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage", private_fork=value)),
+                        f"POST {BASE}/{DRAFT}/forks": (202, FORK),
+                    }
+                )
+                subject.create_fork(DRAFT)
+                self.assertIn(f"POST {BASE}/{DRAFT}/forks", transport.paths())
+
+    def test_a_fork_that_is_not_private_is_a_fault_and_nothing_is_said_about_it(self) -> None:
+        subject, _ = with_transport(
+            {
+                f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage")),
+                f"POST {BASE}/{DRAFT}/forks": (202, {**FORK, "private": False}),
+            }
+        )
+        with self.assertRaises(Fault) as caught:
+            subject.create_fork(DRAFT)
+        self.assertNotIn(str(FORK["clone_url"]), str(caught.exception))
+
+    def test_an_answer_with_no_repository_says_the_fork_is_still_being_made(self) -> None:
+        subject, _ = with_transport(
+            {
+                f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage")),
+                f"POST {BASE}/{DRAFT}/forks": (202, None),
+            }
+        )
+        reported = subject.create_fork(DRAFT)
+        self.assertIs(reported["started"], True)
+        self.assertIn("asynchronous", str(reported["note"]))
+
+    def test_the_location_is_reported_even_from_a_public_run(self) -> None:
+        """No field of a fork names the defect, and its name holds only the identifier.
+
+        The identifier is open already, and the fork itself is private, so a
+        public run may say where it is. Cutting it would leave the capability
+        useless in the mode this repository is actually in.
+        """
+        subject, _ = with_transport(
+            {f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage", private_fork=FORK))}, private=False
+        )
+        reported = subject.create_fork(DRAFT)
+        self.assertEqual(reported["html_url"], FORK["html_url"])
+        self.assertNotIn("summary", reported)
+
+    def test_it_reports_nothing_of_the_fork_beyond_the_listed_fields(self) -> None:
+        subject, _ = with_transport(
+            {
+                f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage")),
+                f"POST {BASE}/{DRAFT}/forks": (202, {**FORK, "description": "pnpm's own description"}),
+            }
+        )
+        reported = subject.create_fork(DRAFT)
+        self.assertEqual(set(reported) - {"ghsa_id", "started"}, set(FORK_FIELDS))

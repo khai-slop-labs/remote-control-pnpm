@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from .errors import Refused
+from .errors import Fault, Refused
 from .github import Client
 from .jsonread import as_mapping, as_sequence, optional_string
 from .redaction import PUBLISHED, is_published, project
@@ -118,6 +118,36 @@ class Capabilities:
         self.client.post(f"{self._path(ghsa)}/cve", {}, ghsa)
         return {"ghsa_id": ghsa, "requested": True, "note": "GitHub assigns the identifier out of band"}
 
+    def create_fork(self, ghsa: str) -> Mapping[str, object]:
+        """Start the advisory's temporary private fork, or report the one it has.
+
+        The fork is where a fix is written before the advisory is published. It
+        is private to the advisory's collaborators, so starting one discloses
+        nothing, which is what makes it the one creation this remote control
+        performs on a report somebody else filed.
+
+        The advisory is read first because GitHub documents no answer for a
+        second request: the statuses listed for the endpoint are 400, 403, 404
+        and 422, and none of them is named for a fork that already exists. An
+        advisory's own `private_fork` is the documented way to find out, so that
+        is what is asked rather than a status nobody has written down.
+        """
+        advisory = self._fetch(ghsa)
+        existing = _existing_fork(advisory)
+        if existing is not None:
+            return _fork_report(ghsa, existing, started=False)
+        answer = self.client.post(f"{self._path(ghsa)}/forks", {}, f"a temporary private fork of {ghsa}")
+        if not isinstance(answer, dict):
+            return {
+                "ghsa_id": ghsa,
+                "started": True,
+                "note": (
+                    "GitHub answered without a repository. Forking is asynchronous and can take "
+                    "up to five minutes, so read the advisory again for its private fork."
+                ),
+            }
+        return _fork_report(ghsa, answer, started=True)
+
     def _path(self, ghsa: str | None = None) -> str:
         base = f"/repos/{self.repository}/security-advisories"
         return base if ghsa is None else f"{base}/{ghsa}"
@@ -134,6 +164,40 @@ class Capabilities:
 
     def _report(self, advisory: Mapping[str, object]) -> Mapping[str, object]:
         return project(advisory, control_is_private=self.control_is_private)
+
+
+FORK_FIELDS = ("full_name", "html_url", "clone_url", "private", "default_branch")
+"""What a caller needs of a temporary private fork, and nothing further."""
+
+
+def _existing_fork(advisory: Mapping[str, object]) -> Mapping[str, object] | None:
+    """The advisory's temporary private fork, where it has one.
+
+    GitHub's schema marks `private_fork` required and documents no value for an
+    advisory without one, so absent, null, and an object carrying no name are
+    each read as no fork rather than one of the three being assumed.
+    """
+    fork = advisory.get("private_fork")
+    if not isinstance(fork, dict) or not isinstance(fork.get("full_name"), str):
+        return None
+    return fork
+
+
+def _fork_report(ghsa: str, fork: Mapping[str, object], *, started: bool) -> Mapping[str, object]:
+    """A temporary private fork as a run may report it.
+
+    A fork that says it is not private is a fault rather than a result. The
+    whole reason this capability is safe to dispatch is that what it creates is
+    closed, and reporting the location of an open one would be the disclosure
+    the rest of this module exists to prevent.
+    """
+    if fork.get("private") is False:
+        raise Fault(f"GitHub reported a temporary fork of {ghsa} that is not private; nothing is reported about it")
+    reported: dict[str, object] = {"ghsa_id": ghsa, "started": started}
+    reported.update({name: fork[name] for name in FORK_FIELDS if name in fork})
+    if not started:
+        reported["note"] = "it already had one"
+    return reported
 
 
 def _pages(client: Client, path: str, state: str | None) -> list[object]:

@@ -59,6 +59,10 @@ def _request_cve(capabilities: Capabilities) -> Mapping[str, object]:
     return capabilities.request_cve(ghsa.parse(env.required(GHSA)))
 
 
+def _fork_create(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.create_fork(ghsa.parse(env.required(GHSA)))
+
+
 COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
     "list": _list,
     "get": _get,
@@ -66,6 +70,7 @@ COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
     "draft-update": _draft_update,
     "close": _close,
     "request-cve": _request_cve,
+    "fork-create": _fork_create,
 }
 
 

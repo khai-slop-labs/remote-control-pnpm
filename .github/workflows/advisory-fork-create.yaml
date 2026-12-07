@@ -1,0 +1,48 @@
+# START the advisory's temporary private fork, which is the button on the
+# advisory page, or report the one it already has.
+#
+# The fork is where a fix is written before the advisory is published, and it is
+# private to the advisory's collaborators. So this is the one creation an agent
+# can make on a report somebody else filed: it discloses nothing, and what it
+# reports about the fork is its location, not the defect.
+#
+# GitHub grants this by role rather than by token permission: a repository
+# administrator, an organization owner, a security manager, a custom role that
+# manages security advisories, or the reporter while they are a collaborator on
+# the advisory. A run that answers 403 is saying the token's user holds none of
+# those on the repository, which no permission on the token will fix.
+name: advisory fork-create
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghsa:
+        description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Start a temporary private fork
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_GHSA: ${{ inputs.ghsa }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: fork-create

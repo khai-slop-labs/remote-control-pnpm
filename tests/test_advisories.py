@@ -10,6 +10,7 @@ from __future__ import annotations
 import unittest
 
 from fake import Transport, advisory
+from lib import reach
 from lib.advisories import FORK_FIELDS, PER_PAGE, WRITABLE, Capabilities
 from lib.errors import Fault, Refused
 from lib.github import Client
@@ -157,6 +158,55 @@ class Listing(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             capabilities({}).list("sideways")
         self.assertIn("triage", str(caught.exception))
+
+    def test_it_says_whether_the_token_was_shown_a_report(self) -> None:
+        """A listing carrying an open report has proved the token can see one."""
+        subject = capabilities({page(1): (200, [advisory(DRAFT, "triage")])})
+        record = subject.list(None)[reach.REPORT_KEY]
+        assert isinstance(record, dict)
+        self.assertTrue(record["proven"])
+
+    def test_a_listing_of_published_advisories_only_proves_nothing(self) -> None:
+        """The answer an unapproved token gives for a public repository.
+
+        Without this the record reads as a repository with no open reports, and
+        an agent triaging the queue stops looking.
+        """
+        subject = capabilities({page(1): (200, [advisory(LIVE, "published")])})
+        reported = subject.list(None)
+        self.assertEqual(reported["count"], 1)
+        record = reported[reach.REPORT_KEY]
+        assert isinstance(record, dict)
+        self.assertFalse(record["proven"])
+        self.assertTrue(record["demanded"])
+
+    def test_an_empty_listing_proves_nothing_either(self) -> None:
+        subject = capabilities({page(1): (200, [])})
+        record = subject.list(None)[reach.REPORT_KEY]
+        assert isinstance(record, dict)
+        self.assertFalse(record["proven"])
+
+    def test_a_request_for_published_advisories_is_not_asked_for_proof(self) -> None:
+        subject = capabilities({page(1, "published"): (200, [advisory(LIVE, "published")])})
+        record = subject.list("published")[reach.REPORT_KEY]
+        assert isinstance(record, dict)
+        self.assertFalse(record["demanded"])
+
+    def test_the_proof_survives_a_cut_because_it_names_no_embargoed_field(self) -> None:
+        """A public control repository cuts each advisory and keeps the proof.
+
+        The guard has to work in exactly the mode that cuts, since that is the
+        mode this repository runs in.
+        """
+        transport = Transport(answers={page(1): (200, [advisory(DRAFT, "triage")])})
+        subject = Capabilities(
+            client=Client(token="a-token", transport=transport),
+            repository=REPOSITORY,
+            control_is_private=False,
+        )
+        record = subject.list(None)[reach.REPORT_KEY]
+        assert isinstance(record, dict)
+        self.assertTrue(record["proven"])
 
     def test_a_full_page_is_followed_by_the_next_one(self) -> None:
         full = [advisory(DRAFT, "triage") for _ in range(PER_PAGE)]

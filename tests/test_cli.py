@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 import advisory
-from lib import keypair
+from lib import keypair, reach
 from lib.errors import Fault, Refused
 from lib.target import DEFAULT
 
@@ -69,6 +69,34 @@ class Recipient(unittest.TestCase):
         with mock.patch.dict("os.environ", named, clear=True):
             with self.assertRaises(Refused):
                 advisory.capabilities()
+
+
+class Proof(unittest.TestCase):
+    """The exit status a listing gets when it proved nothing about the token.
+
+    The result is still written, so a caller reads the listing and the reason
+    together. Only the status changes, and it changes so that an agent cannot
+    read an unproven empty queue as an empty queue.
+    """
+
+    def test_a_listing_that_proved_the_token_can_see_a_report_exits_zero(self) -> None:
+        proven = {reach.REPORT_KEY: {"demanded": True, "proven": True}}
+        self.assertEqual(advisory._proof(proven), 0)
+
+    def test_a_listing_that_proved_nothing_exits_two(self) -> None:
+        unproven = {reach.REPORT_KEY: reach.assess("any", []).report()}
+        self.assertEqual(advisory._proof(unproven), advisory.UNPROVEN)
+
+    def test_two_is_neither_a_refusal_nor_a_fault(self) -> None:
+        """A third outcome, because it is neither a bad request nor a broken run."""
+        self.assertNotIn(advisory.UNPROVEN, {advisory.REFUSED, advisory.FAULT, 0})
+
+    def test_a_capability_that_reports_no_listing_exits_zero(self) -> None:
+        self.assertEqual(advisory._proof({"ghsa_id": "GHSA-abcd-abcd-abcd"}), 0)
+
+    def test_a_request_for_published_advisories_exits_zero(self) -> None:
+        asked = {reach.REPORT_KEY: reach.assess("published", []).report()}
+        self.assertEqual(advisory._proof(asked), 0)
 
 
 class Fields(unittest.TestCase):

@@ -206,7 +206,14 @@ gh api -X POST repos/khai-slop-labs/remote-control-pnpm/actions/workflows/adviso
 
 The run's result is JSON, written to the job summary and uploaded as the `result`
 artifact. Pass `inputs[recipient]` to receive an embargoed advisory's fields
-encrypted; see [Reading an embargoed advisory](#reading-an-embargoed-advisory). [`AGENTS.md`](AGENTS.md) is the agent-facing procedure: how to find the
+encrypted; see [Reading an embargoed advisory](#reading-an-embargoed-advisory).
+
+A failed run says which kind of failure it was on its last line: `REFUSED` for a
+request this remote control does not perform, `FAULT` for something broken here
+or at GitHub, and `UNPROVEN` for a listing that ran but established nothing
+about the token, which is the one failure that still carries a result worth
+reading. See
+[When a run cannot prove it saw anything](#when-a-run-cannot-prove-it-saw-anything). [`AGENTS.md`](AGENTS.md) is the agent-facing procedure: how to find the
 run a dispatch started, how to read its result, and how to tell a refusal from a
 fault.
 
@@ -236,6 +243,32 @@ Four properties cannot be checked by reading one file, and
 - Every workflow asks for no permission beyond reading the code.
 - Every dispatch input is given a name in an `env:` block rather than pasted
   into a command, so no input ever reaches a shell.
+
+## When a run cannot prove it saw anything
+
+`advisory-list` reports a `reach` record beside the listing, and the run fails
+with a distinct status when that record says the listing proved nothing.
+
+The case it exists for: a fine-grained token whose resource owner is an
+organization waits for an owner to approve it, and GitHub's words for the
+meantime are *"Your token will only be able to read public resources until it is
+approved."* A public repository's published advisories are a public resource, so
+an unapproved token answers 200, lists them, and the run exits zero reporting an
+empty queue. A token scoped to the wrong account or missing the advisories
+permission lands in the same place.
+
+No request tells that apart from a repository with no open reports. Both are
+200, both carry only published advisories, and every `state` filter answers 200
+with an empty body either way, which was measured rather than assumed. So the
+guard does not claim to tell them apart. It reports whether the listing carried
+an advisory GitHub does not disclose, and fails the run when it did not, because
+an agent that reads `count: 0` as "no reports to triage" has been misled by a
+token nobody told it was pending, and a missed report is what this exists to
+prevent.
+
+The result is written before the status is decided, so a failed run of this kind
+still carries the listing and the reason.
+[`tools/lib/reach.py`](tools/lib/reach.py) is the whole rule.
 
 ## Development
 

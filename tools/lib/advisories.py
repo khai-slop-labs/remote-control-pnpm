@@ -26,15 +26,12 @@ from dataclasses import dataclass
 
 from cryptography.hazmat.primitives import hpke
 
+from . import reach
 from .errors import Fault, Refused
 from .github import Client
 from .jsonread import as_mapping, as_sequence, optional_string
-from .redaction import PUBLISHED, is_published, project
-
-STATES = frozenset({"triage", "draft", "published", "closed"})
-"""The states GitHub reports an advisory in. `triage` is a report nobody has acted on."""
-
-ANY_STATE = "any"
+from .redaction import is_published, project
+from .states import ANY_STATE, CLOSED, PUBLISHED, STATES
 
 WRITABLE = frozenset(
     {
@@ -51,7 +48,6 @@ WRITABLE = frozenset(
 )
 """The fields a write may carry. `state` is absent, and that absence is the rule."""
 
-CLOSED = "closed"
 PER_PAGE = 100
 PAGE_LIMIT = 10
 
@@ -71,13 +67,15 @@ class Capabilities:
         if state is not None and state != ANY_STATE and state not in STATES:
             listed = ", ".join(sorted(STATES | {ANY_STATE}))
             raise Refused(f"{state!r} is not an advisory state; it is one of: {listed}")
-        wanted = None if state in {None, ANY_STATE} else state
-        found = _pages(self.client, self._path(), wanted)
+        asked = state or ANY_STATE
+        wanted = None if asked == ANY_STATE else asked
+        found = [as_mapping(one, "an advisory") for one in _pages(self.client, self._path(), wanted)]
         return {
             "repository": self.repository,
-            "state": state or ANY_STATE,
+            "state": asked,
             "count": len(found),
-            "advisories": [self._report(as_mapping(one, "an advisory")) for one in found],
+            reach.REPORT_KEY: reach.assess(asked, found).report(),
+            "advisories": [self._report(one) for one in found],
         }
 
     def get(self, ghsa: str) -> Mapping[str, object]:

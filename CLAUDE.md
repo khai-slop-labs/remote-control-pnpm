@@ -95,12 +95,35 @@ and you need both.
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | `success`, and the result ends `REMOTE CONTROL OK`  | The capability ran. The JSON above that line is the answer.                                   |
 | `failure`, and the log says `REFUSED: ...`          | The request was understood and is not one this remote control performs. Ask for something else. |
+| `failure`, and the log says `UNPROVEN: ...`         | The listing ran and proved nothing about the token. Read it, but **do not** report an empty queue. See below. |
 | `failure`, and the log says `FAULT: ...`            | Something here or at GitHub is broken. Do not retry. Report it.                               |
 | `success` with no `REMOTE CONTROL OK`               | Cannot happen: the action fails the run instead. If you see it, the action was edited.         |
 
 An exit of zero is not evidence on its own. A step whose program was killed
 exits zero with an empty result, and an empty result reads exactly like an
 advisory list with nothing in it. That is what the last line is for.
+
+### `UNPROVEN` is the one outcome that carries a usable result
+
+The run failed and the result is still whole: `advisory-list` writes it before
+the exit status is decided, so the artifact and the summary hold the listing,
+its `reach` record and the reason. Read all of it.
+
+What it means is that the listing carried no advisory outside the published
+state. Two things look identical here and no request separates them:
+
+- the repository genuinely has no open reports, or
+- the token cannot see them, because it is awaiting an organization owner's
+  approval, is scoped to the wrong account, or lacks the advisories permission.
+
+An unapproved token reads only public resources, and a public repository's
+published advisories are public, so such a token answers 200 and lists them.
+
+**Do not report that there is nothing to triage.** Say that the listing proved
+nothing and name both causes. The way to settle it is a browser: if the advisory
+page shows reports the listing does not, the token is the problem, and that is
+the owner's to fix. A listing that asked only for `published` advisories is
+never `UNPROVEN`, because that is the one state GitHub discloses.
 
 ## The refusals you will meet
 
@@ -120,6 +143,10 @@ advisory list with nothing in it. That is what the last line is for.
   manager, a custom role that manages advisories, or the reporter while they are
   a collaborator on it. The token's user holds none of those. Do not ask for the
   token to be widened; say which role is missing.
+- **404, `is not there, or the token cannot see it`.** The advisory may exist
+  and be invisible to this token. If you can open it in a browser and this
+  cannot, the token is pending approval or under-permissioned, not the
+  identifier wrong.
 - **`the result is cut`** on stderr. The advisory is embargoed and this
   repository is public, so you got its identifier and not its text. Read it on
   GitHub, or ask the owner to make this repository private.

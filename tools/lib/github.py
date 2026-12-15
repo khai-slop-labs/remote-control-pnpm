@@ -98,7 +98,11 @@ def _read(status: int, answer: bytes, method: str, path: str, what: str) -> obje
     if status in {401, 403}:
         raise Fault(f"the token was refused for {method} {path}: {detail}")
     if status == 404:
-        raise Refused(f"{what} is not there, or the token cannot see it")
+        raise Refused(
+            f"{what} is not there, or the token cannot see it. A token awaiting an "
+            "organization owner's approval reads only public resources, and answers "
+            "this for everything else"
+        )
     if status == 422:
         raise Refused(f"GitHub declined the request for {what}: {detail}")
     raise Fault(f"{method} {path} answered {status}: {detail}")

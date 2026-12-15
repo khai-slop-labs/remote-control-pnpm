@@ -17,7 +17,7 @@ import json
 import sys
 from collections.abc import Callable, Mapping
 
-from lib import env, ghsa, recipient, result, target
+from lib import env, ghsa, reach, recipient, result, target
 from lib.advisories import Capabilities
 from lib.console import say
 from lib.errors import Fault, Refused
@@ -33,6 +33,7 @@ FIELDS = "RC_FIELDS"
 RECIPIENT = "RC_RECIPIENT"
 
 REFUSED = 1
+UNPROVEN = 2
 FAULT = 3
 
 
@@ -98,6 +99,20 @@ def capabilities() -> Capabilities:
     )
 
 
+def _proof(reported: Mapping[str, object]) -> int:
+    """Zero, unless a listing failed to establish that the token can see a report.
+
+    The result is written before this is read, so a caller gets the listing and
+    the reason together. The run still fails, because an agent that treats an
+    unproven empty queue as an empty queue stops looking for reports.
+    """
+    unproven = reach.unproven_reason(reported)
+    if unproven is None:
+        return 0
+    say(f"UNPROVEN: {unproven}")
+    return UNPROVEN
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     if len(arguments) != 1 or arguments[0] not in COMMANDS:
@@ -120,7 +135,7 @@ def main(argv: list[str] | None = None) -> int:
     if was_sealed(reported):
         say("the embargoed fields are sealed; open them with tools/decrypt.py")
     result.report(reported, result.Destination.from_environment())
-    return 0
+    return _proof(reported)
 
 
 if __name__ == "__main__":

@@ -36,8 +36,7 @@ from cryptography.hazmat.primitives import hpke
 
 from . import sealed
 from .errors import Fault
-
-PUBLISHED = "published"
+from .states import PUBLISHED
 
 OPEN_FIELDS = ("ghsa_id", "state", "created_at", "updated_at", "html_url")
 """The fields an embargoed advisory may show in a log that anyone can read."""

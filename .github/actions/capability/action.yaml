@@ -15,6 +15,10 @@ inputs:
     description: The subcommand of tools/advisory.py this capability runs
     required: true
 
+  token:
+    description: The token the capability acts with, from this repository's secrets
+    required: true
+
 runs:
   using: composite
   steps:
@@ -28,6 +32,12 @@ runs:
         # The caller's own input, carried through the environment like every
         # other value, so that no step body here holds an expression at all.
         RC_COMMAND: ${{ inputs.command }}
+        # The token is set on this step rather than on the job, so that the
+        # actions this job also runs do not have it in their environment. Each
+        # of those is third-party code holding a step of its own, and a classic
+        # token's scopes are not per-repository, so one read out of a job's
+        # environment reaches every repository its owner can.
+        RC_TOKEN: ${{ inputs.token }}
         # Where the capability writes the copy the next step uploads.
         RC_RESULT: ${{ runner.temp }}/result.json
       run: python3 tools/advisory.py "$RC_COMMAND"

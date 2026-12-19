@@ -119,6 +119,13 @@ state. Two things look identical here and no request separates them:
 An unapproved token reads only public resources, and a public repository's
 published advisories are public, so such a token answers 200 and lists them.
 
+The listing's `token` record says what the answers reported the token to be,
+and narrows which of those two causes is open: a token reported as `classic`
+named a scope, so it is not one awaiting an owner's approval. One reported as
+`unscoped` named none, which a fine-grained token, a classic token with nothing
+ticked, and a GitHub App's token all do, so it rules nothing out. The record
+names no scope the token holds, because this repository is public.
+
 **Do not report that there is nothing to triage.** Say that the listing proved
 nothing and name both causes. The way to settle it is a browser: if the advisory
 page shows reports the listing does not, the token is the problem, and that is
@@ -138,15 +145,22 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
   writable set. [`README.md`](README.md) lists the set.
 - **`a CVE is requested only for a published advisory`.** The request would
   disclose an advisory GitHub has not. Wait until it is published.
-- **403 from `advisory-fork-create`.** GitHub grants fork creation by role, not
-  by token permission: an administrator, an organization owner, a security
-  manager, a custom role that manages advisories, or the reporter while they are
-  a collaborator on it. The token's user holds none of those. Do not ask for the
-  token to be widened; say which role is missing.
+- **403 from `advisory-fork-create`.** Fork creation asks for a role as well as
+  the token's permission, and the role is the half no token setting supplies: an
+  administrator, an organization owner, a security manager, a custom role that
+  manages advisories, or the reporter while they are a collaborator on it. The
+  token's user holds none of those. Do not ask for the token to be widened; say
+  which role is missing.
+- **`the token carries ..., which no capability here uses`.** The secret holds a
+  classic token with a scope outside the set these capabilities call for. A
+  classic token's scopes are not per-repository, so each one reaches every
+  repository its owner can. Untick them on the token itself. Do not widen the
+  accepted set to make a run pass; that is the one thing the check is for.
 - **404, `is not there, or the token cannot see it`.** The advisory may exist
   and be invisible to this token. If you can open it in a browser and this
-  cannot, the token is pending approval or under-permissioned, not the
-  identifier wrong.
+  cannot, the token reads only public resources, not the identifier wrong: a
+  fine-grained token awaiting approval and a classic token in an organization
+  that restricts them both read exactly that much.
 - **`the result is cut`** on stderr. The advisory is embargoed and this
   repository is public, so you got its identifier and not its text. Read it on
   GitHub, or ask the owner to make this repository private.

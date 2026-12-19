@@ -206,3 +206,53 @@ class TheRecipientKey(unittest.TestCase):
             start = lines.index(f"      {RECIPIENT_INPUT}")
             with self.subTest(capability=command_of(path)):
                 self.assertIn("        required: false", lines[start : start + 4])
+
+
+TOKEN_VARIABLE = "RC_TOKEN"
+HANDOVER = f"token: ${{{{ {SECRET} }}}}"
+CAPABILITY_STEP = "- name: Run the capability"
+
+
+class WhereTheTokenReaches(unittest.TestCase):
+    """The token is set on the one step that spends it, and nowhere wider.
+
+    A value in a job's `env:` is in the environment of every step of that job,
+    and the other steps are third-party actions. A classic token's scopes are
+    not per-repository, so one read out of a job's environment reaches every
+    repository its owner can, which is the reach the capabilities themselves
+    are built not to have.
+    """
+
+    def test_no_workflow_puts_it_in_the_environment_of_its_whole_job(self) -> None:
+        for path in capability_files():
+            with self.subTest(workflow=path.name):
+                self.assertNotIn(TOKEN_VARIABLE, path.read_text())
+
+    def test_every_workflow_hands_it_to_the_shared_action_instead(self) -> None:
+        for path in capability_files():
+            with self.subTest(workflow=path.name):
+                self.assertIn(HANDOVER, path.read_text())
+
+    def test_the_secret_is_named_once_so_there_is_one_route_in(self) -> None:
+        for path in capability_files():
+            with self.subTest(workflow=path.name):
+                self.assertEqual(path.read_text().count(SECRET), 1)
+
+    def test_the_action_sets_it_on_the_step_that_runs_the_entry_point(self) -> None:
+        lines = (repository_root() / ACTION).read_text().split("\n")
+        step = next(number for number, line in enumerate(lines) if CAPABILITY_STEP in line)
+        command = next(number for number, line in enumerate(lines) if line.strip().startswith("run:"))
+        holding = [number for number, line in enumerate(lines) if TOKEN_VARIABLE in line]
+        self.assertEqual(len(holding), 1, "the action sets the token once")
+        self.assertTrue(step < holding[0] < command, "it is set inside that step")
+
+    def test_the_actions_the_job_also_runs_are_not_given_it(self) -> None:
+        """Checkout, the interpreter and the upload each hold a step of their own."""
+        lines = (repository_root() / ACTION).read_text().split("\n")
+        command = next(number for number, line in enumerate(lines) if line.strip().startswith("run:"))
+        for number, line in enumerate(lines):
+            if line.strip().startswith("- uses:"):
+                with self.subTest(step=line.strip()):
+                    self.assertNotEqual(number, command)
+        after = "\n".join(lines[command:])
+        self.assertNotIn(TOKEN_VARIABLE, after)

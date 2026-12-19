@@ -10,7 +10,7 @@ from __future__ import annotations
 import unittest
 
 from fake import Transport, advisory
-from lib import reach
+from lib import reach, token
 from lib.advisories import FORK_FIELDS, PER_PAGE, WRITABLE, Capabilities
 from lib.errors import Fault, Refused
 from lib.github import Client
@@ -21,9 +21,14 @@ DRAFT = "GHSA-abcd-abcd-abcd"
 LIVE = "GHSA-wxyz-wxyz-wxyz"
 
 
-def capabilities(answers: dict[str, tuple[int, object]], *, private: bool = True) -> Capabilities:
+def capabilities(
+    answers: dict[str, tuple[int, object]],
+    *,
+    private: bool = True,
+    reports: dict[str, str] | None = None,
+) -> Capabilities:
     return Capabilities(
-        client=Client(token="a-token", transport=Transport(answers=answers)),
+        client=Client(token="a-token", transport=Transport(answers=answers, reports=reports or {})),
         repository=REPOSITORY,
         control_is_private=private,
     )
@@ -344,3 +349,35 @@ class TemporaryPrivateFork(unittest.TestCase):
         )
         reported = subject.create_fork(DRAFT)
         self.assertEqual(set(reported) - {"ghsa_id", "started"}, set(FORK_FIELDS))
+
+
+class WhatTheListingSaysOfTheToken(unittest.TestCase):
+    """A listing reports the kind beside what it proved, because the two are read together.
+
+    Which causes an unproven listing leaves open depends on the kind: a token
+    reported as classic named a scope, so it is not one awaiting an owner's
+    approval.
+    """
+
+    def test_a_listing_reports_a_classic_token_as_classic_and_wide(self) -> None:
+        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repo"})
+        self.assertEqual(subject.list(None)["token"], {"kind": token.CLASSIC, "wide": True})
+
+    def test_a_listing_reports_an_answer_naming_no_scope_as_unscoped(self) -> None:
+        subject = capabilities({page(1): (200, [])})
+        self.assertEqual(subject.list(None)["token"], {"kind": token.UNSCOPED, "wide": False})
+
+    def test_an_advisory_only_classic_token_is_not_reported_as_wide(self) -> None:
+        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repository_advisories:write"})
+        self.assertEqual(subject.list(None)["token"], {"kind": token.CLASSIC, "wide": False})
+
+    def test_the_report_names_no_scope_the_token_was_granted(self) -> None:
+        """This repository is public, so a result enumerating them prices the secret."""
+        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repo, repo:status"})
+        self.assertNotIn("repo", str(subject.list(None)["token"]))
+
+    def test_a_listing_made_with_a_scope_no_capability_uses_is_refused(self) -> None:
+        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repo, delete_repo"})
+        with self.assertRaises(Refused) as refusal:
+            subject.list(None)
+        self.assertIn("delete_repo", str(refusal.exception))

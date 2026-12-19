@@ -6,6 +6,8 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from lib.github import Answer
+
 
 @dataclass
 class Call:
@@ -24,17 +26,24 @@ class Transport:
     An unscripted request answers 500 rather than raising, because a transport
     never raises for a status and a capability that asked for something the
     test did not expect should fail as the fault it is.
+
+    Every answer carries `reports`, so that a test which says nothing about the
+    token gets the headers of one whose scopes are not reported at all. That is
+    a fine-grained token, which is what `lib/token.py` accepts without asking
+    anything further, so a test about something else is not about the token too.
     """
 
     answers: dict[str, tuple[int, object]]
     calls: list[Call] = field(default_factory=list)
+    reports: Mapping[str, str] = field(default_factory=dict)
+    """The headers every answer carries, for a test about what the token is."""
 
-    def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, bytes]:
+    def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> Answer:
         sent = json.loads(body) if body else None
         self.calls.append(Call(method=method, url=url, headers=headers, body=sent))
         path = url.split("api.github.com", 1)[-1]
         status, payload = self.answers.get(f"{method} {path}", (500, {"message": f"unscripted: {method} {path}"}))
-        return status, json.dumps(payload).encode()
+        return Answer(status=status, body=json.dumps(payload).encode(), headers=dict(self.reports))
 
     def paths(self) -> list[str]:
         """`METHOD /path` for every call, in order."""

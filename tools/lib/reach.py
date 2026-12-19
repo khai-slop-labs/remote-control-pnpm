@@ -1,11 +1,14 @@
 """Whether a listing proved the token could see what it was asked for.
 
-A fine-grained token whose resource owner is an organization waits for an owner
-to approve it, and GitHub's words for the meantime are: "Your token will only be
-able to read public resources until it is approved." A public repository's
-published advisories are a public resource. So an unapproved token's listing
-answers 200, carries the published advisories and nothing else, and the run
-exits zero reporting an empty queue.
+Either kind of token can be left reading only public resources, and GitHub says
+so of both. A fine-grained token whose resource owner is an organization waits
+for an owner to approve it: "Your token will only be able to read public
+resources until it is approved." A classic token in an organization that
+restricts them keeps the same reach: "Regardless of the chosen policy, Personal
+access tokens will have access to public resources within the organization." A
+public repository's published advisories are a public resource. So such a
+token's listing answers 200, carries the published advisories and nothing else,
+and the run exits zero reporting an empty queue.
 
 Nothing in that answer separates it from a repository that genuinely has no open
 reports. Both are 200, both carry only published advisories, and every `state`
@@ -39,10 +42,14 @@ to: it is the one state GitHub discloses to anybody.
 UNPROVEN_REASON = (
     "This listing carried no advisory outside the published state, which is what "
     "a repository with no open reports and a token that cannot see them both "
-    "look like. An unapproved token reads only public resources, and a public "
-    "repository's published advisories are public. Open the advisory page in a "
-    "browser: if it shows reports this listing does not, the token is pending "
-    "approval, scoped to the wrong account, or missing the advisories permission."
+    "look like. A token reading only public resources lists a public repository's "
+    "published advisories and nothing else, which is what a fine-grained token "
+    "awaiting an organization owner's approval reads, and what a classic token "
+    "reads in an organization that restricts them. Open the advisory page in a "
+    "browser: if it shows reports this listing does not, the token is the "
+    "problem, whether it is pending, restricted, scoped to the wrong account, or "
+    "missing the advisories permission. The token's kind is reported beside this: "
+    "one reported as classic named a scope, so it is not a token awaiting approval."
 )
 
 PROVEN_REASON = "This listing carried an advisory GitHub does not disclose, so the token can see them."

@@ -49,11 +49,13 @@ request: the statuses listed for that endpoint are 400, 403, 404 and 422, and
 none of them is named for a fork that already exists. So the capability doubles
 as the way to find the fork of an advisory that has one.
 
-GitHub grants fork creation by **role**, not by token permission: a repository
-administrator, an organization owner, a security manager, a custom role that
-manages security advisories, or the reporter while they are a collaborator on the
-advisory. A run that answers 403 is saying the token's user holds none of those
-on `pnpm/pnpm`, and no permission added to the token will change it.
+Fork creation asks for a **role** as well as the token's permission, and the role
+is the half no token setting supplies: a repository administrator, an
+organization owner, a security manager, a custom role that manages security
+advisories, or the reporter while they are a collaborator on the advisory. A run
+that answers 403 while the token carries the advisories permission is saying the
+token's user holds none of those on `pnpm/pnpm`, and no permission added to the
+token will change it.
 
 Publishing, withdrawing, and correcting a published advisory are absent. Each of
 them is read by people and machines the moment it happens, so each is a person's
@@ -183,16 +185,49 @@ seals in about four milliseconds.
 
 ## Setting it up
 
-1. Create a fine-grained personal access token whose only repository permission
-   is **Repository security advisories: Read and write**, on `pnpm/pnpm` alone.
-   Give it no other permission and no other repository.
-2. Save it here as the secret `PNPM_ADVISORY_TOKEN`, under Settings, Secrets and
-   variables, Actions.
-3. Decide whether this repository is private, per the section above.
+The token goes in one place, which is this repository's secret
+`PNPM_ADVISORY_TOKEN`, under Settings, Secrets and variables, Actions. Then
+decide whether this repository is private, per the section above. Which kind of
+token it is decides the rest.
+
+### A fine-grained token
+
+Give it **Repository security advisories: Read and write** on `pnpm/pnpm`
+alone, and no other permission and no other repository.
+
+Where the resource owner is an organization, GitHub's default policy is that
+"An organization owner must approve each fine-grained personal access token
+that can access the organization", and a member creating one is not an
+exception. Until it is approved it reads only public resources, which a listing
+reports as having proved nothing rather than as an empty queue.
+
+### A classic token
+
+A classic token is subject to no approval at all, which is the reason to reach
+for one: GitHub's policy is that "Only fine-grained personal access tokens, not
+personal access tokens (classic), are subject to approval."
+
+GitHub's advisory endpoints name `repo` and `repository_advisories:read` /
+`repository_advisories:write`. The scopes page defines neither of the latter
+two, so whether they can be ticked is answered by the token creation page
+rather than from here. Tick as little as that page allows: a run refuses a
+token carrying any scope no capability here uses, and reports whether the reach
+it does carry is wide.
+
+### What no setting here narrows
 
 The token can publish. That is GitHub's permission model: read and write is one
 permission, and publishing is a write. What stops a publish is this repository,
 not the token, which is why the token belongs in no other place than this one.
+
+A classic token's reach is the other half of that, and is larger. Its scopes are
+not per-repository, so `repo`, whose own description is "full access to public
+and private repositories", reaches every repository its owner can rather than
+the one these capabilities touch. This repository spends the token on one API,
+sets it on the one step that spends it rather than on the job every action
+shares, prints it nowhere, and scans every commit for it. None of that changes
+what a copy taken out of the secret would be worth. Only the scopes chosen when
+the token was created do.
 
 ## Driving it
 

@@ -8,6 +8,11 @@ A status becomes one of the two errors by whose fault it is, per `lib/errors.py`
 a request GitHub understood and declined is `Refused`, and a token or an outage
 is `Fault`. The split matters to a caller that cannot see the run: a refusal
 tells it to ask for something else, and a fault tells it to stop asking.
+
+An answer carries its headers because one of them says what the token is, per
+`lib/token.py`. A token holding a scope no capability uses is refused on the
+first answer that reports it, which is after that one request and before any
+further one.
 """
 
 from __future__ import annotations
@@ -16,11 +21,12 @@ import json
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from .console import say
 from .errors import Fault, Refused
+from .token import Token, require_accepted
 
 API = "https://api.github.com"
 VERSION = "2022-11-28"
@@ -30,22 +36,31 @@ NO_CONTENT = 204
 REDACTED = "<redacted>"
 
 
-class Transport(Protocol):
-    """Sending one request and handing back the status and the body."""
+@dataclass(frozen=True)
+class Answer:
+    """What one request came back as."""
 
-    def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, bytes]:
-        """The status and the raw body. A transport never raises for a status."""
+    status: int
+    body: bytes
+    headers: Mapping[str, str]
+
+
+class Transport(Protocol):
+    """Sending one request and handing back what came back."""
+
+    def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> Answer:
+        """The answer to one request. A transport never raises for a status."""
         ...
 
 
-def urllib_transport(method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, bytes]:
+def urllib_transport(method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> Answer:
     """The one call this repository makes to the network."""
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as answer:
-            return int(answer.status), answer.read()
+            return Answer(status=int(answer.status), body=answer.read(), headers=dict(answer.headers))
     except urllib.error.HTTPError as failure:
-        return int(failure.code), failure.read()
+        return Answer(status=int(failure.code), body=failure.read(), headers=dict(failure.headers))
     except urllib.error.URLError as failure:
         raise Fault(f"{method} {url} did not complete: {failure.reason}") from failure
 
@@ -57,6 +72,8 @@ class Client:
     token: str
     transport: Transport
     host: str = API
+    seen: list[Token] = field(default_factory=list, compare=False, repr=False)
+    """What each answer so far reported the token to be, for a run to report in turn."""
 
     def get(self, path: str, what: str) -> object:
         return self._send("GET", path, None, what)
@@ -73,8 +90,12 @@ class Client:
         # read by whoever dispatched it, and on a public control repository that
         # is everyone.
         say(f"+ {method} {path}")
-        status, answer = self.transport(method, f"{self.host}{path}", self._headers(body is not None), body)
-        return _read(status, answer, method, path, what)
+        answer = self.transport(method, f"{self.host}{path}", self._headers(body is not None), body)
+        # Only an answer GitHub gave is asked what the token is. A status that
+        # failed is diagnosed by the status, which says more than a scope would.
+        if 200 <= answer.status < 300:
+            self.seen.append(require_accepted(answer.headers))
+        return _read(answer.status, answer.body, method, path, what)
 
     def _headers(self, sending: bool) -> Mapping[str, str]:
         headers = {
@@ -99,9 +120,10 @@ def _read(status: int, answer: bytes, method: str, path: str, what: str) -> obje
         raise Fault(f"the token was refused for {method} {path}: {detail}")
     if status == 404:
         raise Refused(
-            f"{what} is not there, or the token cannot see it. A token awaiting an "
-            "organization owner's approval reads only public resources, and answers "
-            "this for everything else"
+            f"{what} is not there, or the token cannot see it. A token that reads only "
+            "public resources answers this for everything else, which is a fine-grained "
+            "token awaiting an organization owner's approval, and a classic token in an "
+            "organization that restricts them"
         )
     if status == 422:
         raise Refused(f"GitHub declined the request for {what}: {detail}")

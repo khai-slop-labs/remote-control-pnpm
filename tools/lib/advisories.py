@@ -51,6 +51,9 @@ WRITABLE = frozenset(
 PER_PAGE = 100
 PAGE_LIMIT = 10
 
+UNANSWERED = "unanswered"
+"""The kind reported where no answer reached this run, which a listing always does."""
+
 
 @dataclass(frozen=True)
 class Capabilities:
@@ -74,6 +77,7 @@ class Capabilities:
             "repository": self.repository,
             "state": asked,
             "count": len(found),
+            "token": self._token_report(),
             reach.REPORT_KEY: reach.assess(asked, found).report(),
             "advisories": [self._report(one) for one in found],
         }
@@ -149,6 +153,16 @@ class Capabilities:
                 ),
             }
         return _fork_report(ghsa, answer, started=True)
+
+    def _token_report(self) -> Mapping[str, object]:
+        """What the answers to this listing reported the token to be.
+
+        A reader deciding what an unproven listing means needs this: a classic
+        token is never awaiting approval, and a fine-grained one is never
+        refused by a policy on classic tokens, so the kind rules one cause out.
+        """
+        seen = self.client.seen
+        return seen[-1].report() if seen else {"kind": UNANSWERED}
 
     def _path(self, ghsa: str | None = None) -> str:
         base = f"/repos/{self.repository}/security-advisories"

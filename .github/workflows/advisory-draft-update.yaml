@@ -47,7 +47,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      RC_TOKEN: ${{ secrets.PNPM_ADVISORY_TOKEN }}
       RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
       RC_GHSA: ${{ inputs.ghsa }}
       RC_FIELDS: ${{ inputs.fields }}
@@ -57,3 +56,4 @@ jobs:
       - uses: ./.github/actions/capability
         with:
           command: draft-update
+          token: ${{ secrets.PNPM_ADVISORY_TOKEN }}

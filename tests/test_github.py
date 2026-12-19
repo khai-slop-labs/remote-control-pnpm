@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import unittest
+from collections.abc import Mapping
 
 from fake import Transport
 from lib.errors import Fault, Refused
-from lib.github import VERSION, Client
+from lib.github import VERSION, Answer, Client
 
 PATH = "/repos/pnpm/pnpm/security-advisories"
 TOKEN = "a-token"
@@ -70,8 +71,8 @@ class Statuses(unittest.TestCase):
 
     def test_a_success_whose_body_is_not_json_is_a_fault(self) -> None:
         class Broken:
-            def __call__(self, method: str, url: str, headers: object, body: bytes | None) -> tuple[int, bytes]:
-                return 200, b"<html>a proxy said something</html>"
+            def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> Answer:
+                return Answer(status=200, body=b"<html>a proxy said something</html>", headers={})
 
         reader = Client(token=TOKEN, transport=Broken())
         with self.assertRaises(Fault):

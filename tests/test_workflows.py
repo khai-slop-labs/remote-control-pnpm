@@ -385,7 +385,16 @@ why these tests hold the description and not only the wiring.
 
 BODY_INPUT = "body:"
 BODY_ENVIRONMENT = "RC_BODY: ${{ inputs.body }}"
-DISCLOSURE = "public"
+BODY_DESCRIPTION = "description: 'The comment. This run log is public, so write only text that may be published'"
+"""The warning a dispatcher reads, held word for word rather than by a keyword.
+
+A check for one word is not a check for the warning. A description reading
+"nothing here is made public" holds the word `public` and says the opposite, and
+it passed this test until the mutation that keeps the word was tried. What a
+dispatcher is warned of is decided by the sentence, so the sentence is what this
+pins. Rewording it fails here on purpose: the wording is the safeguard, and this
+is where changing it is a decision rather than a tidy-up.
+"""
 
 
 class TheBodyACommentCarries(unittest.TestCase):
@@ -427,10 +436,9 @@ class TheBodyACommentCarries(unittest.TestCase):
                 continue
             lines = path.read_text(encoding="utf-8").split("\n")
             start = lines.index(f"      {BODY_INPUT}")
-            described = [line for line in lines[start : start + 4] if "description:" in line]
+            described = [line.strip() for line in lines[start : start + 4] if "description:" in line]
             with self.subTest(capability=command_of(path)):
-                self.assertTrue(described, "the body input carries no description")
-                self.assertIn(DISCLOSURE, described[0])
+                self.assertEqual(described, [BODY_DESCRIPTION])
 
     def test_no_capability_that_carries_one_also_seals(self) -> None:
         """A recipient key beside a body would read as sealing the body, which nothing does."""

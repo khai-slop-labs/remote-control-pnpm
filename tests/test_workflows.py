@@ -280,8 +280,9 @@ SEALING = frozenset({"list", "get", "draft-create", "draft-update", "close"})
 
 Every capability outside this set carries no recipient input, because no result
 of theirs can hold those fields: `request-cve` is refused unless the advisory is
-published, `publish` reports one it has just made public, and `fork-create`
-reports a fork's location rather than an advisory.
+published, `publish` reports one it has just made public, `fork-create` reports
+a fork's location rather than an advisory, and `comment-create` reports a
+comment's identifier and location rather than either the advisory or the body.
 """
 
 RECIPIENT_INPUT = "recipient:"
@@ -371,6 +372,72 @@ class TheConfirmationPublishingAsksFor(unittest.TestCase):
 
     def test_the_confirming_capabilities_are_ones_this_remote_control_has(self) -> None:
         self.assertTrue(CONFIRMING <= set(COMMANDS))
+
+
+COMMENTING = frozenset({"comment-create"})
+"""The capabilities that carry text a dispatcher typed.
+
+A dispatch input is echoed into the run's log, and this repository is public, so
+the body is disclosed by the act of dispatching it whatever state the advisory
+is in. The input's own description is where a dispatcher meets that, which is
+why these tests hold the description and not only the wiring.
+"""
+
+BODY_INPUT = "body:"
+BODY_ENVIRONMENT = "RC_BODY: ${{ inputs.body }}"
+DISCLOSURE = "public"
+
+
+class TheBodyACommentCarries(unittest.TestCase):
+    def test_only_a_commenting_capability_asks_for_one(self) -> None:
+        for path in capability_files():
+            command = command_of(path)
+            with self.subTest(capability=command):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual(BODY_INPUT in text, command in COMMENTING)
+
+    def test_it_reaches_the_capability_from_a_field_of_its_own(self) -> None:
+        """Wired to another input, the comment would carry whatever that field held."""
+        for path in capability_files():
+            if command_of(path) not in COMMENTING:
+                continue
+            with self.subTest(capability=command_of(path)):
+                self.assertIn(BODY_ENVIRONMENT, path.read_text(encoding="utf-8"))
+
+    def test_it_is_named_once_so_there_is_one_route_in(self) -> None:
+        for path in capability_files():
+            if command_of(path) not in COMMENTING:
+                continue
+            with self.subTest(capability=command_of(path)):
+                self.assertEqual(path.read_text(encoding="utf-8").count("RC_BODY"), 1)
+
+    def test_it_is_required_so_a_dispatch_cannot_leave_it_out(self) -> None:
+        for path in capability_files():
+            if command_of(path) not in COMMENTING:
+                continue
+            lines = path.read_text(encoding="utf-8").split("\n")
+            start = lines.index(f"      {BODY_INPUT}")
+            with self.subTest(capability=command_of(path)):
+                self.assertIn("        required: true", lines[start : start + 4])
+
+    def test_its_description_says_the_body_is_disclosed_by_dispatching_it(self) -> None:
+        """The one place a dispatcher reads it is the form they are typing into."""
+        for path in capability_files():
+            if command_of(path) not in COMMENTING:
+                continue
+            lines = path.read_text(encoding="utf-8").split("\n")
+            start = lines.index(f"      {BODY_INPUT}")
+            described = [line for line in lines[start : start + 4] if "description:" in line]
+            with self.subTest(capability=command_of(path)):
+                self.assertTrue(described, "the body input carries no description")
+                self.assertIn(DISCLOSURE, described[0])
+
+    def test_no_capability_that_carries_one_also_seals(self) -> None:
+        """A recipient key beside a body would read as sealing the body, which nothing does."""
+        self.assertEqual(COMMENTING & SEALING, frozenset())
+
+    def test_the_commenting_capabilities_are_ones_this_remote_control_has(self) -> None:
+        self.assertTrue(COMMENTING <= set(COMMANDS))
 
 
 TOKEN_VARIABLE = "RC_TOKEN"

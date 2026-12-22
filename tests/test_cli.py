@@ -20,7 +20,17 @@ class Commands(unittest.TestCase):
     def test_the_capabilities_are_the_ones_the_readme_documents(self) -> None:
         self.assertEqual(
             set(advisory.COMMANDS),
-            {"list", "get", "draft-create", "draft-update", "publish", "close", "request-cve", "fork-create"},
+            {
+                "list",
+                "get",
+                "draft-create",
+                "draft-update",
+                "publish",
+                "close",
+                "request-cve",
+                "fork-create",
+                "comment-create",
+            },
         )
 
     def test_no_argument_is_a_fault_rather_than_a_default_capability(self) -> None:
@@ -114,6 +124,25 @@ class Fields(unittest.TestCase):
             with self.subTest(text=text), mock.patch.dict("os.environ", {advisory.FIELDS: text}):
                 with self.assertRaises(Refused):
                     advisory._fields()
+
+
+class CommentBody(unittest.TestCase):
+    """An empty body is refused, which is a thing the dispatcher can act on.
+
+    The entry point reads the body as optional so that an empty one reaches the
+    capability and is refused there. Read as required it would be a fault, and a
+    fault tells the caller not to retry the one input they can correct.
+    """
+
+    def test_an_empty_body_is_a_refusal_rather_than_a_fault(self) -> None:
+        named = {**ENVIRONMENT, advisory.GHSA: "GHSA-abcd-abcd-abcd", advisory.BODY: ""}
+        with mock.patch.dict("os.environ", named, clear=True):
+            self.assertEqual(advisory.main(["comment-create"]), advisory.REFUSED)
+
+    def test_a_body_the_workflow_never_set_is_a_refusal_too(self) -> None:
+        named = {**ENVIRONMENT, advisory.GHSA: "GHSA-abcd-abcd-abcd"}
+        with mock.patch.dict("os.environ", named, clear=True):
+            self.assertEqual(advisory.main(["comment-create"]), advisory.REFUSED)
 
 
 class Reporting(unittest.TestCase):

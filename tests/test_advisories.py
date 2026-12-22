@@ -11,7 +11,7 @@ import unittest
 
 from fake import Transport, advisory
 from lib import reach, token
-from lib.advisories import FORK_FIELDS, PER_PAGE, WRITABLE, Capabilities
+from lib.advisories import COMMENT_FIELDS, FORK_FIELDS, PER_PAGE, WRITABLE, Capabilities
 from lib.errors import Fault, Refused
 from lib.github import Client
 
@@ -465,6 +465,103 @@ class TemporaryPrivateFork(unittest.TestCase):
         )
         reported = subject.create_fork(DRAFT)
         self.assertEqual(set(reported) - {"ghsa_id", "started"}, set(FORK_FIELDS))
+
+
+COMMENT = {
+    "id": 1138,
+    "html_url": f"https://github.com/pnpm/pnpm/security/advisories/{DRAFT}#advisorycomment-1138",
+    "created_at": "2026-12-22T00:00:00Z",
+    "updated_at": "2026-12-22T00:00:00Z",
+    "body": "The fix has not landed on every supported line yet",
+    "user": {"login": "someone"},
+    "author_association": "COLLABORATOR",
+}
+"""A comment of the shape GitHub returns, carrying the fields a test reads."""
+
+COMMENTS = f"{BASE}/{DRAFT}/comments"
+
+
+class CommentsOnAnAdvisory(unittest.TestCase):
+    """Answering a report, which is neither a write to the advisory nor a disclosure.
+
+    A comment on an unpublished advisory is internal: GitHub hands a read-only
+    caller an empty list for one. So the comment discloses nothing, and the
+    capability refuses neither a published advisory nor an unpublished one.
+    What the dispatch discloses is a separate matter, and the workflow's input
+    is where that is said.
+    """
+
+    def test_the_body_reaches_github_as_the_one_field_the_endpoint_takes(self) -> None:
+        subject, transport = with_transport({f"POST {COMMENTS}": (201, COMMENT)})
+        subject.create_comment(DRAFT, "a comment")
+        self.assertEqual(transport.calls[-1].body, {"body": "a comment"})
+
+    def test_it_asks_for_nothing_before_commenting(self) -> None:
+        """One request. Nothing about the advisory changes what a comment may say."""
+        subject, transport = with_transport({f"POST {COMMENTS}": (201, COMMENT)})
+        subject.create_comment(DRAFT, "a comment")
+        self.assertEqual(transport.paths(), [f"POST {COMMENTS}"])
+
+    def test_an_empty_body_is_refused_before_any_request(self) -> None:
+        subject, transport = with_transport({f"POST {COMMENTS}": (201, COMMENT)})
+        with self.assertRaises(Refused):
+            subject.create_comment(DRAFT, "")
+        self.assertEqual(transport.paths(), [])
+
+    def test_a_body_of_whitespace_is_refused_too(self) -> None:
+        """There is no DELETE for a comment, so an empty one cannot be taken back."""
+        subject, transport = with_transport({f"POST {COMMENTS}": (201, COMMENT)})
+        for blank in (" ", "\n", "\t\n "):
+            with self.subTest(body=repr(blank)):
+                with self.assertRaises(Refused):
+                    subject.create_comment(DRAFT, blank)
+        self.assertEqual(transport.paths(), [])
+
+    def test_a_published_advisory_is_commented_on_rather_than_refused(self) -> None:
+        """A write is refused on one because its text feeds scanners; this is not its text."""
+        subject, _ = with_transport({f"POST {BASE}/{LIVE}/comments": (201, COMMENT)})
+        reported = subject.create_comment(LIVE, "a comment")
+        self.assertIs(reported["created"], True)
+
+    def test_it_reports_the_comment_and_the_advisory_and_not_the_body(self) -> None:
+        subject, _ = with_transport({f"POST {COMMENTS}": (201, COMMENT)})
+        reported = subject.create_comment(DRAFT, str(COMMENT["body"]))
+        self.assertEqual(reported["ghsa_id"], DRAFT)
+        self.assertEqual(reported["id"], COMMENT["id"])
+        self.assertNotIn("body", reported)
+
+    def test_it_reports_nothing_of_the_comment_beyond_the_listed_fields(self) -> None:
+        subject, _ = with_transport({f"POST {COMMENTS}": (201, COMMENT)})
+        reported = subject.create_comment(DRAFT, "a comment")
+        self.assertEqual(set(reported) - {"ghsa_id", "created"}, set(COMMENT_FIELDS))
+
+    def test_the_body_is_withheld_from_a_private_run_too(self) -> None:
+        """The dispatcher wrote it and holds it. Reporting it back is disclosure for nothing."""
+        subject, _ = with_transport({f"POST {COMMENTS}": (201, COMMENT)}, private=True)
+        self.assertNotIn("body", subject.create_comment(DRAFT, "a comment"))
+
+    def test_the_location_is_reported_from_a_public_run(self) -> None:
+        """No field reported names the defect, and the identifier is open already."""
+        subject, _ = with_transport({f"POST {COMMENTS}": (201, COMMENT)}, private=False)
+        reported = subject.create_comment(DRAFT, "a comment")
+        self.assertEqual(reported["html_url"], COMMENT["html_url"])
+
+    def test_an_answer_that_is_not_a_comment_still_says_the_comment_was_created(self) -> None:
+        """It exists and nothing deletes it, so a report reading as failure would double it."""
+        unexpected: tuple[object, ...] = (None, [], "created")
+        for answered in unexpected:
+            with self.subTest(answer=answered):
+                subject, _ = with_transport({f"POST {COMMENTS}": (201, answered)})
+                reported = subject.create_comment(DRAFT, "a comment")
+                self.assertIs(reported["created"], True)
+                self.assertIn("delete", str(reported["note"]))
+
+    def test_a_comment_record_is_not_put_through_the_advisory_projection(self) -> None:
+        """It carries no `state` and no `ghsa_id`, which that projection reads and requires."""
+        subject, _ = with_transport({f"POST {COMMENTS}": (201, COMMENT)}, private=False)
+        reported = subject.create_comment(DRAFT, "a comment")
+        self.assertNotIn("sealed", reported)
+        self.assertNotIn("redacted", reported)
 
 
 class WhatTheListingSaysOfTheToken(unittest.TestCase):

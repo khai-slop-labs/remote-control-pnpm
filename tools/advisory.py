@@ -31,6 +31,7 @@ GHSA = "RC_GHSA"
 CONFIRM = "RC_CONFIRM"
 STATE = "RC_STATE"
 FIELDS = "RC_FIELDS"
+BODY = "RC_BODY"
 RECIPIENT = "RC_RECIPIENT"
 
 REFUSED = 1
@@ -73,6 +74,13 @@ def _fork_create(capabilities: Capabilities) -> Mapping[str, object]:
     return capabilities.create_fork(ghsa.parse(env.required(GHSA)))
 
 
+def _comment_create(capabilities: Capabilities) -> Mapping[str, object]:
+    # Optional so that an empty body is refused rather than faulted. An empty one
+    # is the dispatcher's to fix, and a fault is this program saying nobody should
+    # retry, which is the wrong thing to say about the one input they can correct.
+    return capabilities.create_comment(ghsa.parse(env.required(GHSA)), env.optional(BODY) or "")
+
+
 COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
     "list": _list,
     "get": _get,
@@ -82,6 +90,7 @@ COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
     "close": _close,
     "request-cve": _request_cve,
     "fork-create": _fork_create,
+    "comment-create": _comment_create,
 }
 
 

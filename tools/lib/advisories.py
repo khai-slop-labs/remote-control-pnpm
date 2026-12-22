@@ -190,6 +190,30 @@ class Capabilities:
             }
         return _fork_report(ghsa, answer, started=True)
 
+    def create_comment(self, ghsa: str, body: str) -> Mapping[str, object]:
+        """Comment on an advisory, which is how a report is answered.
+
+        A comment on an unpublished advisory is internal. GitHub serves those
+        only to callers with write access to the advisory and hands a read-only
+        caller an empty list, so commenting discloses nothing that GitHub
+        discloses anyway. That is what separates it from publishing, and why it
+        asks for no second identifier.
+
+        What the dispatch discloses is the other half, and it runs the other
+        way. A run's `env:` block is echoed into a log this repository serves to
+        anybody, so the body is public from the moment it is dispatched,
+        whatever state the advisory is in. The input's own description says so,
+        which is where a dispatcher reads it.
+
+        A published advisory is not refused. A write is, because a published
+        advisory's text is what downstream scanners read, and a comment is not
+        that text.
+        """
+        if not body.strip():
+            raise Refused("a comment needs a body")
+        answer = self.client.post(f"{self._path(ghsa)}/comments", {"body": body}, f"a comment on {ghsa}")
+        return _comment_report(ghsa, answer)
+
     def _token_report(self) -> Mapping[str, object]:
         """What the answers to this listing reported the token to be.
 
@@ -220,6 +244,36 @@ class Capabilities:
             control_is_private=self.control_is_private,
             recipient=self.recipient,
         )
+
+
+COMMENT_FIELDS = ("id", "html_url", "created_at")
+"""What a caller needs of a comment it has just written, and nothing further.
+
+The body is absent on purpose. Whoever dispatched the comment wrote it and
+holds it already, so writing it back into a public log would disclose it a
+second time for no gain. The identifier is here because editing a comment is
+addressed by it, and GitHub offers no other way to find it.
+"""
+
+
+def _comment_report(ghsa: str, answer: object) -> Mapping[str, object]:
+    """A comment as a run may report it.
+
+    `created` is true in both shapes, because the comment exists in both and
+    there is no DELETE for one: GitHub's API creates and edits a comment and
+    never removes it. A report that read as a failure would invite a second
+    dispatch, and the advisory would then carry two comments with no way to take
+    either back.
+    """
+    reported: dict[str, object] = {"ghsa_id": ghsa, "created": True}
+    if not isinstance(answer, dict):
+        reported["note"] = (
+            "GitHub answered without a comment record. The comment was created, and the API "
+            "has no way to delete one, so read the advisory rather than dispatching again."
+        )
+        return reported
+    reported.update({name: answer[name] for name in COMMENT_FIELDS if name in answer})
+    return reported
 
 
 FORK_FIELDS = ("full_name", "html_url", "clone_url", "private", "default_branch")

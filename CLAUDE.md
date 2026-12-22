@@ -23,9 +23,10 @@ Keep the private key out of your own output. Do not `cat` it, do not pass it to
 a command whose output you will read, and do not put it in a commit. The public
 key is the one you dispatch and the one you may print.
 
-Skip this step for a published advisory, for `advisory-request-cve` and for
-`advisory-fork-create`: none of them has an embargoed field to seal, and sealing
-what is already public would only make the run harder to read.
+Skip this step for a published advisory, and for `advisory-request-cve`,
+`advisory-fork-create` and `advisory-comment-create`: none of them has an
+embargoed field to seal, and sealing what is already public would only make the
+run harder to read.
 
 ### 1. Dispatch
 
@@ -151,6 +152,9 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
   writable set. [`README.md`](README.md) lists the set.
 - **`a CVE is requested only for a published advisory`.** The request would
   disclose an advisory GitHub has not. Wait until it is published.
+- **`a comment needs a body`.** The body field was empty or held only
+  whitespace. A comment cannot be deleted through the API, so an empty one is
+  refused rather than posted and then edited.
 - **403 from `advisory-fork-create`.** Fork creation asks for a role as well as
   the token's permission, and the role is the half no token setting supplies: an
   administrator, an organization owner, a security manager, a custom role that
@@ -180,6 +184,14 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
   on every supported line discloses a working defect to people with nowhere to
   upgrade to. Say which advisories should be published, and let the owner
   decide.
+- **Do not put an embargoed advisory's text in a comment body.** The body is a
+  dispatch input, and every dispatch input is named in the run's `env:` block,
+  which the runner echoes into a log this public repository serves to anybody.
+  A secret's value is masked there and an input's is not, so the body is
+  published the moment it is dispatched, whatever state the advisory is in.
+  Nothing in the result changes that: by the time a capability runs, the request
+  has already said it. A comment that may not be public is written in a browser,
+  on the advisory page.
 - **Do not ask for the token, print it, or copy it anywhere.** It is a secret of
   this repository and the capabilities are the only thing that reads it.
 - **Do not widen a permission to get a run to pass.** A capability workflow asks

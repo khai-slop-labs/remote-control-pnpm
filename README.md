@@ -42,6 +42,7 @@ whose result can carry an embargoed advisory's fields.
 | [`advisory-close`](.github/workflows/advisory-close.yaml)                     | Closes an advisory, which is how a report is declined | A published advisory                                              | yes |
 | [`advisory-request-cve`](.github/workflows/advisory-request-cve.yaml)         | Asks GitHub for a CVE                                | An advisory that is not published yet                             | no, the advisory is published |
 | [`advisory-fork-create`](.github/workflows/advisory-fork-create.yaml)         | Starts the advisory's temporary private fork, or reports the one it has | Nothing: the fork is private, so starting one discloses nothing    | no, a fork's location is not embargoed |
+| [`advisory-comment-create`](.github/workflows/advisory-comment-create.yaml)   | Comments on an advisory, which is how a report is answered | An empty body, because no comment can be deleted                  | no, and the body is public from the dispatch |
 
 `advisory-publish` takes the identifier twice and the two have to match.
 Publishing is the one act here that cannot be taken back, and one field holding a
@@ -69,6 +70,26 @@ advisories, or the reporter while they are a collaborator on the advisory. A run
 that answers 403 while the token carries the advisories permission is saying the
 token's user holds none of those on `pnpm/pnpm`, and no permission added to the
 token will change it.
+
+`advisory-comment-create` answers a report. A comment on an unpublished
+advisory is internal: GitHub serves those only to callers with write access to
+the advisory and hands a read-only caller an empty list. So the comment itself
+discloses nothing GitHub does not already, which is what separates commenting
+from publishing and why it asks for the identifier once rather than twice. It
+asks for a role on the same terms the fork does: an advisory collaborator, a
+security manager, or a repository administrator.
+
+**The body is not private, and nothing in the result can make it so.** A
+dispatch input is set in the run's `env:` block, and the runner echoes that
+block into the log, so the body is disclosed by the act of dispatching it
+whatever state the advisory is in. The token escapes this only because Actions
+masks a secret's value, and a dispatch input is not a secret. Where a comment
+may not be published, it belongs in a browser, on the advisory page.
+
+A comment also cannot be deleted. The API creates one and edits one and offers
+no `DELETE`, so the result says the comment was created even where GitHub
+answered with something that was not a comment record. A result that read as a
+failure would invite a second dispatch, and the advisory would carry both.
 
 Publishing, withdrawing, and correcting a published advisory are absent. Each of
 them is read by people and machines the moment it happens, so each is a person's
@@ -175,6 +196,12 @@ state narrows what a reader learns from a listing of `any`, and from a
 `advisory-get`, to the identifiers alone. It does not make a filtered listing
 private. Where that matters, ask for `any` and read the states from the opened
 result.
+
+A comment's body is the sharpest case of the same thing. It is text a dispatcher
+typed, so it is in the log before the capability runs at all, and no projection
+of the result can hold back what the request already said. The result reports
+the comment's identifier and its location and never its body, which stops the
+run disclosing it a second time; the dispatch disclosed it once.
 
 ### What a key has to be
 

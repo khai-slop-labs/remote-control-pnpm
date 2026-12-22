@@ -1,0 +1,67 @@
+# COMMENT on an advisory, which is how a report is answered.
+#
+# A comment on an unpublished advisory is internal. GitHub serves those only to
+# callers with write access to the advisory and hands a read-only caller an
+# empty list, so the comment itself discloses nothing GitHub does not already.
+# That is what separates commenting from publishing, and why this asks for the
+# identifier once rather than twice.
+#
+# THE BODY IS NOT PRIVATE. A run's `env:` block is echoed into its log, and this
+# repository is public, so the log downloads without credentials and the body is
+# disclosed by the act of dispatching it, whatever state the advisory is in.
+# Type only text that may be published. Where that is not acceptable, the
+# comment belongs in a browser, on the advisory page.
+#
+# GitHub grants this by role as well as by token permission: an advisory
+# collaborator, a security manager, or a repository administrator. A run that
+# answers 403 is saying the token's user holds none of those, which no
+# permission on the token will fix.
+#
+# A comment cannot be deleted. The API creates and edits one and never removes
+# it, so the result says the comment was created even where GitHub's answer was
+# not one, rather than reading as a failure that invites a second dispatch.
+#
+# There is no recipient input. What this reports is the comment's identifier and
+# location, never its body, and none of that is embargoed, so sealing it would
+# leave a result nobody can read for no gain.
+name: advisory comment-create
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghsa:
+        description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx'
+        required: true
+        type: string
+
+      body:
+        description: 'The comment. This run log is public, so write only text that may be published'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Comment on an advisory
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_GHSA: ${{ inputs.ghsa }}
+      RC_BODY: ${{ inputs.body }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: comment-create
+          token: ${{ secrets.PNPM_ADVISORY_TOKEN }}

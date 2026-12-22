@@ -2,8 +2,8 @@
 
 The scheme is HPKE, RFC 9180, in base mode: anonymous sender, one recipient,
 single shot. `SUITE` names the ciphersuite, and
-[`cryptography`](https://docs.rs/) supplies every primitive in it, so nothing
-here composes a construction of its own.
+[`cryptography`](https://pypi.org/project/cryptography/) supplies every
+primitive in it, so nothing here composes a construction of its own.
 
 Two choices in that suite are worth the words:
 

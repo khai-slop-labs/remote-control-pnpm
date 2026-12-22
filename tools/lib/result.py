@@ -1,16 +1,23 @@
 """Handing a capability's result back to whoever dispatched it.
 
-The result is JSON ending in `SENTINEL` on a line of its own, and it goes to
-three places because each has a different reader:
+The result goes to three places because each has a different reader:
 
 - **stdout**, for anyone watching the run.
 - **the result file**, which the workflow uploads as an artifact. That is the
   copy a caller parses, because stdout is interleaved with narration.
 - **the step summary**, so the run's own page shows it.
 
-The sentinel is the reader's evidence that the result is whole: a copy that was
-truncated ends somewhere other than that line, and an empty result would
-otherwise read exactly like an advisory list with nothing in it.
+stdout and the summary end in `SENTINEL` on a line of its own, which is their
+reader's evidence that the result is whole: a stream of lines that was cut ends
+somewhere other than that line, and a run that printed nothing would otherwise
+read like an advisory list with nothing in it.
+
+The result file is JSON and nothing else. A parser is the reader there, and it
+needs no sentinel: a document cut anywhere fails to parse, and a zero-byte file
+is not valid JSON either, so the two cases the sentinel distinguishes in a line
+stream are already distinguished here. A sentinel past the closing brace would
+instead make the file a syntax error that every caller has to strip a line from,
+which `tools/decrypt.py` did not and so could not open its own artifact.
 
 Workflow commands are switched off around the result, and the summary's fence is
 measured against it. An advisory's summary or description is text somebody else
@@ -53,22 +60,27 @@ class Destination:
         return cls(result_file=_path(RESULT_FILE), summary_file=_path(SUMMARY_FILE))
 
 
+def document(payload: Mapping[str, object]) -> str:
+    """The result as a parser gets it: JSON, with nothing appended to it."""
+    return f"{json.dumps(payload, indent=2, sort_keys=True)}\n"
+
+
 def text(payload: Mapping[str, object]) -> str:
-    """The result as every reader gets it: the JSON, then the sentinel."""
-    return f"{json.dumps(payload, indent=2, sort_keys=True)}\n{SENTINEL}\n"
+    """The result as a line stream's reader gets it: the JSON, then the sentinel."""
+    return f"{document(payload)}{SENTINEL}\n"
 
 
 def report(payload: Mapping[str, object], destination: Destination) -> None:
     """Write the result wherever the runner reads it."""
-    body = text(payload)
-    sys.stdout.write(_commands_off(body))
+    streamed = text(payload)
+    sys.stdout.write(_commands_off(streamed))
     sys.stdout.flush()
     if destination.result_file is not None:
-        destination.result_file.write_text(body, encoding="utf-8")
+        destination.result_file.write_text(document(payload), encoding="utf-8")
     if destination.summary_file is not None:
-        fence = _fence(body)
+        fence = _fence(streamed)
         with destination.summary_file.open("a", encoding="utf-8") as summary:
-            summary.write(f"{fence}json\n{body}{fence}\n")
+            summary.write(f"{fence}json\n{streamed}{fence}\n")
 
 
 def _path(name: str) -> Path | None:

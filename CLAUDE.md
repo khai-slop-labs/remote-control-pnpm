@@ -93,11 +93,11 @@ and you need both.
 
 | What you see                                        | What happened                                                                                 |
 | --------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `success`, and the result ends `REMOTE CONTROL OK`  | The capability ran. The JSON above that line is the answer.                                   |
+| `success`, and the log ends `REMOTE CONTROL OK`     | The capability ran. The artifact holds the answer, as JSON a parser reads whole.               |
 | `failure`, and the log says `REFUSED: ...`          | The request was understood and is not one this remote control performs. Ask for something else. |
 | `failure`, and the log says `UNPROVEN: ...`         | The listing ran and proved nothing about the token. Read it, but **do not** report an empty queue. See below. |
 | `failure`, and the log says `FAULT: ...`            | Something here or at GitHub is broken. Do not retry. Report it.                               |
-| `success` with no `REMOTE CONTROL OK`               | Cannot happen: the action fails the run instead. If you see it, the action was edited.         |
+| `success` with no `REMOTE CONTROL OK` in the log    | Cannot happen: the action fails the run instead. If you see it, the action was edited.         |
 
 An exit of zero is not evidence on its own. A step whose program was killed
 exits zero with an empty result, and an empty result reads exactly like an

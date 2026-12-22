@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lib.result import SENTINEL, Destination, report, text
+from lib.result import SENTINEL, Destination, document, report, text
 
 PAYLOAD: dict[str, object] = {"ghsa_id": "GHSA-abcd-abcd-abcd", "state": "triage"}
 
@@ -36,6 +36,17 @@ class Text(unittest.TestCase):
 
     def test_the_keys_are_sorted_so_two_runs_of_one_request_read_alike(self) -> None:
         self.assertEqual(text({"b": 1, "a": 2}), text({"a": 2, "b": 1}))
+
+
+class Document(unittest.TestCase):
+    def test_it_parses_on_its_own(self) -> None:
+        self.assertEqual(json.loads(document(PAYLOAD)), PAYLOAD)
+
+    def test_it_carries_no_sentinel(self) -> None:
+        self.assertNotIn(SENTINEL, document(PAYLOAD))
+
+    def test_the_streamed_form_is_this_plus_the_sentinel(self) -> None:
+        self.assertEqual(text(PAYLOAD), f"{document(PAYLOAD)}{SENTINEL}\n")
 
 
 class Stdout(unittest.TestCase):
@@ -62,11 +73,19 @@ class Stdout(unittest.TestCase):
 
 
 class Files(unittest.TestCase):
+    def test_the_result_file_parses_as_json_with_nothing_stripped_from_it(self) -> None:
+        """`tools/decrypt.py` could not open an artifact with a sentinel past the brace."""
+        with tempfile.TemporaryDirectory() as directory:
+            result = Path(directory) / "result.json"
+            captured(PAYLOAD, Destination(result_file=result, summary_file=None))
+            self.assertEqual(json.loads(result.read_text(encoding="utf-8")), PAYLOAD)
+            self.assertNotIn(SENTINEL, result.read_text(encoding="utf-8"))
+
     def test_the_result_file_holds_the_body_and_nothing_around_it(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             result = Path(directory) / "result.json"
             captured(PAYLOAD, Destination(result_file=result, summary_file=None))
-            self.assertEqual(result.read_text(encoding="utf-8"), text(PAYLOAD))
+            self.assertEqual(result.read_text(encoding="utf-8"), document(PAYLOAD))
 
     def test_the_summary_is_appended_rather_than_replaced(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

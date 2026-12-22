@@ -26,6 +26,8 @@ from typing import Protocol
 
 from .console import say
 from .errors import Fault, Refused
+from .headers import header_value
+from .link import next_cursor
 from .token import Token, require_accepted
 
 API = "https://api.github.com"
@@ -34,6 +36,7 @@ AGENT = "remote-control-pnpm"
 TIMEOUT_SECONDS = 30
 NO_CONTENT = 204
 REDACTED = "<redacted>"
+LINK_HEADER = "Link"
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,19 @@ class Answer:
     status: int
     body: bytes
     headers: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class Page:
+    """One answer of a listing, and where the listing continues.
+
+    `after` is the cursor of the page following this one, and is absent on the
+    last page. A caller puts it back into the next request rather than following
+    a URL GitHub named, so no answer can redirect a capability's requests.
+    """
+
+    items: object
+    after: str | None
 
 
 class Transport(Protocol):
@@ -78,6 +94,11 @@ class Client:
     def get(self, path: str, what: str) -> object:
         return self._send("GET", path, None, what)
 
+    def page(self, path: str, what: str) -> Page:
+        """One answer of a cursor-paged listing, with the cursor that follows it."""
+        items, headers = self._exchange("GET", path, None, what)
+        return Page(items=items, after=next_cursor(header_value(headers, LINK_HEADER)))
+
     def post(self, path: str, payload: Mapping[str, object], what: str) -> object:
         return self._send("POST", path, payload, what)
 
@@ -85,6 +106,12 @@ class Client:
         return self._send("PATCH", path, payload, what)
 
     def _send(self, method: str, path: str, payload: Mapping[str, object] | None, what: str) -> object:
+        return self._exchange(method, path, payload, what)[0]
+
+    def _exchange(
+        self, method: str, path: str, payload: Mapping[str, object] | None, what: str
+    ) -> tuple[object, Mapping[str, str]]:
+        """What GitHub answered, and the headers it answered with."""
         body = json.dumps(payload).encode() if payload is not None else None
         # The path is echoed and the token is not. A capability's narration is
         # read by whoever dispatched it, and on a public control repository that
@@ -95,7 +122,7 @@ class Client:
         # failed is diagnosed by the status, which says more than a scope would.
         if 200 <= answer.status < 300:
             self.seen.append(require_accepted(answer.headers))
-        return _read(answer.status, answer.body, method, path, what)
+        return _read(answer.status, answer.body, method, path, what), answer.headers
 
     def _headers(self, sending: bool) -> Mapping[str, str]:
         headers = {

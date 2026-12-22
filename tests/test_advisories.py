@@ -26,17 +26,35 @@ def capabilities(
     *,
     private: bool = True,
     reports: dict[str, str] | None = None,
+    links: dict[str, str] | None = None,
 ) -> Capabilities:
     return Capabilities(
-        client=Client(token="a-token", transport=Transport(answers=answers, reports=reports or {})),
+        client=Client(
+            token="a-token",
+            transport=Transport(answers=answers, reports=reports or {}, links=links or {}),
+        ),
         repository=REPOSITORY,
         control_is_private=private,
     )
 
 
-def page(number: int, state: str | None = None) -> str:
-    query = f"?per_page={PER_PAGE}&page={number}" + (f"&state={state}" if state else "")
-    return f"GET {BASE}{query}"
+AFTER = "Y3Vyc29yOnYyOpHOAAdaYQ%3D%3D"
+"""A cursor of the shape GitHub's own next link carries, percent-encoding included."""
+
+
+def page(state: str | None = None, cursor: str | None = None) -> str:
+    """The key a listing's request answers under, as the fake transport sees it."""
+    asked = [f"per_page={PER_PAGE}"]
+    if state:
+        asked.append(f"state={state}")
+    if cursor:
+        asked.append(f"after={cursor}")
+    return f"GET {BASE}?{'&'.join(asked)}"
+
+
+def links_to(cursor: str) -> str:
+    """A `Link` header naming `cursor` as the page after this one."""
+    return f'<{BASE}?per_page={PER_PAGE}&after={cursor}>; rel="next", <{BASE}?per_page=1>; rel="first"'
 
 
 class NothingPublishes(unittest.TestCase):
@@ -143,14 +161,14 @@ class CveRequests(unittest.TestCase):
 
 class Listing(unittest.TestCase):
     def test_reports_the_repository_the_state_and_the_count(self) -> None:
-        subject = capabilities({page(1): (200, [advisory(DRAFT, "triage")])})
+        subject = capabilities({page(): (200, [advisory(DRAFT, "triage")])})
         reported = subject.list(None)
         self.assertEqual(reported["repository"], REPOSITORY)
         self.assertEqual(reported["state"], "any")
         self.assertEqual(reported["count"], 1)
 
     def test_a_state_narrows_the_request(self) -> None:
-        transport = Transport(answers={page(1, "triage"): (200, [])})
+        transport = Transport(answers={page("triage"): (200, [])})
         subject = Capabilities(
             client=Client(token="a-token", transport=transport),
             repository=REPOSITORY,
@@ -166,7 +184,7 @@ class Listing(unittest.TestCase):
 
     def test_it_says_whether_the_token_was_shown_a_report(self) -> None:
         """A listing carrying an open report has proved the token can see one."""
-        subject = capabilities({page(1): (200, [advisory(DRAFT, "triage")])})
+        subject = capabilities({page(): (200, [advisory(DRAFT, "triage")])})
         record = subject.list(None)[reach.REPORT_KEY]
         assert isinstance(record, dict)
         self.assertTrue(record["proven"])
@@ -177,7 +195,7 @@ class Listing(unittest.TestCase):
         Without this the record reads as a repository with no open reports, and
         an agent triaging the queue stops looking.
         """
-        subject = capabilities({page(1): (200, [advisory(LIVE, "published")])})
+        subject = capabilities({page(): (200, [advisory(LIVE, "published")])})
         reported = subject.list(None)
         self.assertEqual(reported["count"], 1)
         record = reported[reach.REPORT_KEY]
@@ -186,13 +204,13 @@ class Listing(unittest.TestCase):
         self.assertTrue(record["demanded"])
 
     def test_an_empty_listing_proves_nothing_either(self) -> None:
-        subject = capabilities({page(1): (200, [])})
+        subject = capabilities({page(): (200, [])})
         record = subject.list(None)[reach.REPORT_KEY]
         assert isinstance(record, dict)
         self.assertFalse(record["proven"])
 
     def test_a_request_for_published_advisories_is_not_asked_for_proof(self) -> None:
-        subject = capabilities({page(1, "published"): (200, [advisory(LIVE, "published")])})
+        subject = capabilities({page("published"): (200, [advisory(LIVE, "published")])})
         record = subject.list("published")[reach.REPORT_KEY]
         assert isinstance(record, dict)
         self.assertFalse(record["demanded"])
@@ -203,7 +221,7 @@ class Listing(unittest.TestCase):
         The guard has to work in exactly the mode that cuts, since that is the
         mode this repository runs in.
         """
-        transport = Transport(answers={page(1): (200, [advisory(DRAFT, "triage")])})
+        transport = Transport(answers={page(): (200, [advisory(DRAFT, "triage")])})
         subject = Capabilities(
             client=Client(token="a-token", transport=transport),
             repository=REPOSITORY,
@@ -215,8 +233,52 @@ class Listing(unittest.TestCase):
 
     def test_a_full_page_is_followed_by_the_next_one(self) -> None:
         full = [advisory(DRAFT, "triage") for _ in range(PER_PAGE)]
-        subject = capabilities({page(1): (200, full), page(2): (200, [advisory(LIVE, "published")])})
+        subject = capabilities(
+            {page(): (200, full), page(cursor=AFTER): (200, [advisory(LIVE, "published")])},
+            links={page(): links_to(AFTER)},
+        )
         self.assertEqual(subject.list(None)["count"], PER_PAGE + 1)
+
+
+class HowAListingFindsItsPages(unittest.TestCase):
+    """The endpoint pages by cursor, and a page's own length settles nothing.
+
+    A `page` number on it is answered with the first page again, so counting
+    pages re-read one page ten times and then called a repository with 37
+    advisories too large to list.
+    """
+
+    def test_no_request_counts_pages(self) -> None:
+        transport = Transport(answers={page(): (200, [advisory(DRAFT, "triage")])})
+        Capabilities(
+            client=Client(token="a-token", transport=transport),
+            repository=REPOSITORY,
+            control_is_private=True,
+        ).list(None)
+        for asked in transport.paths():
+            with self.subTest(request=asked):
+                self.assertNotIn("page=", asked.replace("per_page=", ""))
+
+    def test_a_full_page_with_no_next_link_ends_the_listing(self) -> None:
+        full = [advisory(DRAFT, "triage") for _ in range(PER_PAGE)]
+        subject = capabilities({page(): (200, full)})
+        self.assertEqual(subject.list(None)["count"], PER_PAGE)
+
+    def test_a_short_page_with_a_next_link_is_followed(self) -> None:
+        subject = capabilities(
+            {page(): (200, [advisory(DRAFT, "triage")]), page(cursor=AFTER): (200, [advisory(LIVE, "published")])},
+            links={page(): links_to(AFTER)},
+        )
+        self.assertEqual(subject.list(None)["count"], 2)
+
+    def test_a_cursor_github_already_named_is_a_fault_rather_than_a_loop(self) -> None:
+        subject = capabilities(
+            {page(): (200, [advisory(DRAFT, "triage")]), page(cursor=AFTER): (200, [advisory(LIVE, "triage")])},
+            links={page(): links_to(AFTER), page(cursor=AFTER): links_to(AFTER)},
+        )
+        with self.assertRaises(Fault) as caught:
+            subject.list(None)
+        self.assertIn("already named", str(caught.exception))
 
 
 class Draft(unittest.TestCase):
@@ -240,9 +302,7 @@ class Reporting(unittest.TestCase):
         self.assertIn("summary", subject.get(LIVE))
 
     def test_a_listing_is_cut_record_by_record(self) -> None:
-        subject = capabilities(
-            {page(1): (200, [advisory(DRAFT, "triage"), advisory(LIVE, "published")])}, private=False
-        )
+        subject = capabilities({page(): (200, [advisory(DRAFT, "triage"), advisory(LIVE, "published")])}, private=False)
         listed = subject.list(None)["advisories"]
         assert isinstance(listed, list)
         self.assertNotIn("summary", listed[0])
@@ -360,24 +420,24 @@ class WhatTheListingSaysOfTheToken(unittest.TestCase):
     """
 
     def test_a_listing_reports_a_classic_token_as_classic_and_wide(self) -> None:
-        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repo"})
+        subject = capabilities({page(): (200, [])}, reports={"X-OAuth-Scopes": "repo"})
         self.assertEqual(subject.list(None)["token"], {"kind": token.CLASSIC, "wide": True})
 
     def test_a_listing_reports_an_answer_naming_no_scope_as_unscoped(self) -> None:
-        subject = capabilities({page(1): (200, [])})
+        subject = capabilities({page(): (200, [])})
         self.assertEqual(subject.list(None)["token"], {"kind": token.UNSCOPED, "wide": False})
 
     def test_an_advisory_only_classic_token_is_not_reported_as_wide(self) -> None:
-        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repository_advisories:write"})
+        subject = capabilities({page(): (200, [])}, reports={"X-OAuth-Scopes": "repository_advisories:write"})
         self.assertEqual(subject.list(None)["token"], {"kind": token.CLASSIC, "wide": False})
 
     def test_the_report_names_no_scope_the_token_was_granted(self) -> None:
         """This repository is public, so a result enumerating them prices the secret."""
-        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repo, repo:status"})
+        subject = capabilities({page(): (200, [])}, reports={"X-OAuth-Scopes": "repo, repo:status"})
         self.assertNotIn("repo", str(subject.list(None)["token"]))
 
     def test_a_listing_made_with_a_scope_no_capability_uses_is_refused(self) -> None:
-        subject = capabilities({page(1): (200, [])}, reports={"X-OAuth-Scopes": "repo, delete_repo"})
+        subject = capabilities({page(): (200, [])}, reports={"X-OAuth-Scopes": "repo, delete_repo"})
         with self.assertRaises(Refused) as refusal:
             subject.list(None)
         self.assertIn("delete_repo", str(refusal.exception))

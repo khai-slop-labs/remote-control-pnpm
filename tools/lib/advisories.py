@@ -30,6 +30,7 @@ from . import reach
 from .errors import Fault, Refused
 from .github import Client
 from .jsonread import as_mapping, as_sequence, optional_string
+from .link import CURSOR
 from .redaction import is_published, project
 from .states import ANY_STATE, CLOSED, PUBLISHED, STATES
 
@@ -221,23 +222,45 @@ def _fork_report(ghsa: str, fork: Mapping[str, object], *, started: bool) -> Map
 
 
 def _pages(client: Client, path: str, state: str | None) -> list[object]:
-    """Every advisory GitHub lists, following its pages.
+    """Every advisory GitHub lists, following the cursor it hands back.
 
     A module function rather than a method because `Capabilities.list` shadows
     the builtin inside the class body, and this returns one.
+
+    The endpoint pages by cursor. A `page` number on it was answered with the
+    first page again, so a loop that counted pages re-read one page until it ran
+    out of numbers and called a repository with 37 advisories too large to list.
+    A page's own length decides nothing here either: the last page of a listing
+    whose count divides by `PER_PAGE` is full, and only the absent cursor says
+    it is the last.
 
     The limit is there to end a loop GitHub's paging could not, not to cap a
     repository's advisories: a run that hit it would report fewer than exist and
     say nothing about it, so hitting it is a refusal.
     """
     collected: list[object] = []
-    for page in range(1, PAGE_LIMIT + 1):
-        query = f"?per_page={PER_PAGE}&page={page}" + (f"&state={state}" if state else "")
-        batch = as_sequence(client.get(f"{path}{query}", "the advisories"), "the advisories")
-        collected.extend(batch)
-        if len(batch) < PER_PAGE:
+    cursor: str | None = None
+    followed: set[str] = set()
+    for _ in range(PAGE_LIMIT):
+        page = client.page(f"{path}{_query(state, cursor)}", "the advisories")
+        collected.extend(as_sequence(page.items, "the advisories"))
+        if page.after is None:
             return collected
+        if page.after in followed:
+            raise Fault("GitHub's paging named a cursor it had already named")
+        followed.add(page.after)
+        cursor = page.after
     raise Refused(f"more than {PAGE_LIMIT * PER_PAGE} advisories; narrow the request by state")
+
+
+def _query(state: str | None, cursor: str | None) -> str:
+    """The query for one page of a listing, carrying the cursor when there is one."""
+    asked = [f"per_page={PER_PAGE}"]
+    if state:
+        asked.append(f"state={state}")
+    if cursor:
+        asked.append(f"{CURSOR}={cursor}")
+    return f"?{'&'.join(asked)}"
 
 
 def _writable(fields: Mapping[str, object]) -> Mapping[str, object]:

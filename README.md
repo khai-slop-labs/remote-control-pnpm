@@ -83,8 +83,8 @@ So a capability reports an advisory whole in two cases, and in no others:
 Any other advisory is reported two ways. Dispatched with a recipient key, the
 embargoed fields are encrypted to it and the log holds ciphertext. Dispatched
 without one, they are cut, and the run says that it cut them. Either way the
-clear part of the record is the same: the identifier, the state, the timestamps
-and the page.
+clear part of the record is the same: the identifier, and nothing else about the
+advisory.
 
 A temporary private fork is reported from either mode. No field of one names the
 defect, its name holds only the identifier, which the cut mode shows anyway, and

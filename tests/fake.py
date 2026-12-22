@@ -38,12 +38,19 @@ class Transport:
     reports: Mapping[str, str] = field(default_factory=dict)
     """The headers every answer carries, for a test about what the token is."""
 
+    links: Mapping[str, str] = field(default_factory=dict)
+    """A `Link` header per `METHOD /path`, for a test about a listing's pages."""
+
     def __call__(self, method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> Answer:
         sent = json.loads(body) if body else None
         self.calls.append(Call(method=method, url=url, headers=headers, body=sent))
         path = url.split("api.github.com", 1)[-1]
         status, payload = self.answers.get(f"{method} {path}", (500, {"message": f"unscripted: {method} {path}"}))
-        return Answer(status=status, body=json.dumps(payload).encode(), headers=dict(self.reports))
+        headers = dict(self.reports)
+        link = self.links.get(f"{method} {path}")
+        if link is not None:
+            headers["Link"] = link
+        return Answer(status=status, body=json.dumps(payload).encode(), headers=headers)
 
     def paths(self) -> list[str]:
         """`METHOD /path` for every call, in order."""

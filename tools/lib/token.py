@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from .errors import Refused
+from .headers import header_value
 
 SCOPES_HEADER = "x-oauth-scopes"
 """Lowercased, because a transport written for a test need not match GitHub's case."""
@@ -98,7 +99,7 @@ class Token:
 
 def classify(headers: Mapping[str, str]) -> Token:
     """The token that made the answer these headers came with."""
-    reported = _header(headers, SCOPES_HEADER) or ""
+    reported = header_value(headers, SCOPES_HEADER) or ""
     scopes = frozenset(part.strip() for part in reported.split(",") if part.strip())
     return Token(kind=CLASSIC if scopes else UNSCOPED, scopes=scopes)
 

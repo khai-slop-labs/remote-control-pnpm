@@ -1,0 +1,55 @@
+# PUBLISH an advisory, which discloses it to everybody and cannot be taken back.
+#
+# The identifier is given twice and the two have to match. One field holding a
+# mistyped or mispasted identifier publishes whichever advisory that identifier
+# names, so the second field is what makes the target deliberate.
+#
+# Refused on a closed advisory: closing declined the report, and publishing it
+# from here would reverse that decision somewhere other than where it was
+# taken. An advisory GitHub has already published is reported rather than
+# patched.
+#
+# No recipient key. Every other act on an embargoed advisory can report its
+# fields, and this one ends with the advisory public, so there is nothing left
+# to seal.
+name: advisory publish
+
+on:
+  workflow_dispatch:
+    inputs:
+      ghsa:
+        description: 'The advisory identifier, GHSA-xxxx-xxxx-xxxx'
+        required: true
+        type: string
+
+      confirm:
+        description: 'That identifier again. Publishing discloses the advisory and cannot be taken back'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# Every capability queues behind every other. A read that overlapped a write
+# would report a record from the middle of it, and two writes to one advisory
+# would land in whichever order the runners happened to start.
+concurrency:
+  group: advisory-capability
+  cancel-in-progress: false
+
+jobs:
+  capability:
+    name: Publish an advisory
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RC_CONTROL_PRIVATE: ${{ github.event.repository.private }}
+      RC_GHSA: ${{ inputs.ghsa }}
+      RC_CONFIRM: ${{ inputs.confirm }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/capability
+        with:
+          command: publish
+          token: ${{ secrets.PNPM_ADVISORY_TOKEN }}

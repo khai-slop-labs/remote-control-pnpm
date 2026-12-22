@@ -139,8 +139,14 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
 - **`is published, and a published advisory is ... edited by hand`.** The
   advisory is live. Say what needs changing and leave it to a person.
 - **`a write may not carry state`.** You asked to publish or to close by way of
-  a field. Publishing is not a capability here; closing is
+  a field. Each is a capability of its own:
+  [`advisory-publish`](.github/workflows/advisory-publish.yaml) and
   [`advisory-close`](.github/workflows/advisory-close.yaml).
+- **`publishing asks for the identifier twice`.** The confirmation named a
+  different advisory from the one being published. Give the same identifier in
+  both fields, having checked which advisory it is.
+- **`closing declined the report, so publishing it`.** The advisory is closed.
+  Reopening it is a decision taken where it was closed, not from here.
 - **`these fields are not written from here`.** The field is outside the
   writable set. [`README.md`](README.md) lists the set.
 - **`a CVE is requested only for a published advisory`.** The request would
@@ -167,10 +173,13 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
 
 ## What not to do
 
-- **Do not look for a way to publish.** There is none here, by design, and the
-  absence is tested. If an advisory should be published, say so and leave it.
-  One has already been published by mistake on `pnpm/pnpm`; withdrawing it took
-  GitHub support.
+- **Do not publish an advisory you were not asked to publish.**
+  `advisory-publish` exists and the token can use it, so what stops a mistake
+  here is judgment rather than absence. Publishing discloses the advisory to
+  everybody and cannot be taken back, and an advisory whose fix has not shipped
+  on every supported line discloses a working defect to people with nowhere to
+  upgrade to. Say which advisories should be published, and let the owner
+  decide.
 - **Do not ask for the token, print it, or copy it anywhere.** It is a secret of
   this repository and the capabilities are the only thing that reads it.
 - **Do not widen a permission to get a run to pass.** A capability workflow asks

@@ -57,7 +57,14 @@ def links_to(cursor: str) -> str:
     return f'<{BASE}?per_page={PER_PAGE}&after={cursor}>; rel="next", <{BASE}?per_page=1>; rel="first"'
 
 
-class NothingPublishes(unittest.TestCase):
+class NoWriteCarriesAState(unittest.TestCase):
+    """A state is set by the capability named for it and never by a payload.
+
+    Publishing and closing each set one. What these hold is that neither is
+    reachable by a field, so a dispatch that can write text cannot reach a
+    state by naming it.
+    """
+
     def test_state_is_not_a_field_a_write_may_carry(self) -> None:
         self.assertNotIn("state", WRITABLE)
 
@@ -83,6 +90,55 @@ class PublishedAdvisoriesAreNotWritten(unittest.TestCase):
         with self.assertRaises(Refused) as caught:
             subject.update(LIVE, {"summary": "a correction"})
         self.assertIn("by hand", str(caught.exception))
+
+    def test_publishing_asks_for_the_identifier_twice(self) -> None:
+        """A form holding the last dispatch's identifier is one click from the wrong advisory."""
+        transport = Transport(answers={})
+        subject = Capabilities(
+            client=Client(token="a-token", transport=transport),
+            repository=REPOSITORY,
+            control_is_private=True,
+        )
+        with self.assertRaises(Refused) as caught:
+            subject.publish(DRAFT, confirmed=LIVE)
+        self.assertIn("twice", str(caught.exception))
+        self.assertEqual(transport.calls, [], "it asked GitHub something before checking")
+
+    def test_a_closed_advisory_is_not_published_from_here(self) -> None:
+        """Closing declined the report, so reversing it belongs where it was closed."""
+        subject = capabilities({f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "closed"))})
+        with self.assertRaises(Refused) as caught:
+            subject.publish(DRAFT, confirmed=DRAFT)
+        self.assertIn("closed", str(caught.exception))
+
+    def test_an_advisory_github_has_published_is_reported_rather_than_patched(self) -> None:
+        transport = Transport(answers={f"GET {BASE}/{LIVE}": (200, advisory(LIVE, "published"))})
+        subject = Capabilities(
+            client=Client(token="a-token", transport=transport),
+            repository=REPOSITORY,
+            control_is_private=True,
+        )
+        self.assertIs(subject.publish(LIVE, confirmed=LIVE)["published"], False)
+        self.assertEqual(transport.paths(), [f"GET {BASE}/{LIVE}"])
+
+    def test_an_unpublished_report_is_published_and_the_capability_sets_the_state(self) -> None:
+        for state in ("triage", "draft"):
+            with self.subTest(state=state):
+                transport = Transport(
+                    answers={
+                        f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, state)),
+                        f"PATCH {BASE}/{DRAFT}": (200, advisory(DRAFT, "published")),
+                    }
+                )
+                subject = Capabilities(
+                    client=Client(token="a-token", transport=transport),
+                    repository=REPOSITORY,
+                    control_is_private=True,
+                )
+                reported = subject.publish(DRAFT, confirmed=DRAFT)
+                patch = [call for call in transport.calls if call.method == "PATCH"]
+                self.assertEqual([call.body for call in patch], [{"state": "published"}])
+                self.assertIs(reported["published"], True, "a caller cannot tell that it published")
 
     def test_closing_a_published_advisory_is_refused(self) -> None:
         subject = capabilities({f"GET {BASE}/{LIVE}": (200, advisory(LIVE, "published"))})

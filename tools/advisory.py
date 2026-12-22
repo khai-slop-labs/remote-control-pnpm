@@ -28,6 +28,7 @@ TOKEN = "RC_TOKEN"
 REPOSITORY = "RC_REPOSITORY"
 CONTROL_PRIVATE = "RC_CONTROL_PRIVATE"
 GHSA = "RC_GHSA"
+CONFIRM = "RC_CONFIRM"
 STATE = "RC_STATE"
 FIELDS = "RC_FIELDS"
 RECIPIENT = "RC_RECIPIENT"
@@ -53,6 +54,13 @@ def _draft_update(capabilities: Capabilities) -> Mapping[str, object]:
     return capabilities.update(ghsa.parse(env.required(GHSA)), _fields())
 
 
+def _publish(capabilities: Capabilities) -> Mapping[str, object]:
+    return capabilities.publish(
+        ghsa.parse(env.required(GHSA)),
+        confirmed=ghsa.parse(env.required(CONFIRM)),
+    )
+
+
 def _close(capabilities: Capabilities) -> Mapping[str, object]:
     return capabilities.close(ghsa.parse(env.required(GHSA)))
 
@@ -70,6 +78,7 @@ COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
     "get": _get,
     "draft-create": _draft_create,
     "draft-update": _draft_update,
+    "publish": _publish,
     "close": _close,
     "request-cve": _request_cve,
     "fork-create": _fork_create,

@@ -20,14 +20,14 @@ class Commands(unittest.TestCase):
     def test_the_capabilities_are_the_ones_the_readme_documents(self) -> None:
         self.assertEqual(
             set(advisory.COMMANDS),
-            {"list", "get", "draft-create", "draft-update", "close", "request-cve", "fork-create"},
+            {"list", "get", "draft-create", "draft-update", "publish", "close", "request-cve", "fork-create"},
         )
 
     def test_no_argument_is_a_fault_rather_than_a_default_capability(self) -> None:
         self.assertEqual(advisory.main([]), advisory.FAULT)
 
     def test_an_unknown_capability_is_a_fault(self) -> None:
-        self.assertEqual(advisory.main(["publish"]), advisory.FAULT)
+        self.assertEqual(advisory.main(["withdraw"]), advisory.FAULT)
 
     def test_two_arguments_are_a_fault_because_one_capability_runs_at_a_time(self) -> None:
         self.assertEqual(advisory.main(["list", "get"]), advisory.FAULT)

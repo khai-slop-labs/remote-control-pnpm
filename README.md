@@ -38,9 +38,22 @@ whose result can carry an embargoed advisory's fields.
 | [`advisory-get`](.github/workflows/advisory-get.yaml)                         | Reads one advisory                                   |                                                                   | yes |
 | [`advisory-draft-create`](.github/workflows/advisory-draft-create.yaml)       | Creates an advisory in draft, which stays private    | A payload carrying a state, or any field outside the writable set  | yes |
 | [`advisory-draft-update`](.github/workflows/advisory-draft-update.yaml)       | Changes the text of an advisory that is not published | The same payloads, and any write to a published advisory          | yes |
+| [`advisory-publish`](.github/workflows/advisory-publish.yaml)                 | Publishes an advisory, which discloses it to everybody | A closed advisory, and a confirmation naming a different advisory  | no, a published advisory is public |
 | [`advisory-close`](.github/workflows/advisory-close.yaml)                     | Closes an advisory, which is how a report is declined | A published advisory                                              | yes |
 | [`advisory-request-cve`](.github/workflows/advisory-request-cve.yaml)         | Asks GitHub for a CVE                                | An advisory that is not published yet                             | no, the advisory is published |
 | [`advisory-fork-create`](.github/workflows/advisory-fork-create.yaml)         | Starts the advisory's temporary private fork, or reports the one it has | Nothing: the fork is private, so starting one discloses nothing    | no, a fork's location is not embargoed |
+
+`advisory-publish` takes the identifier twice and the two have to match.
+Publishing is the one act here that cannot be taken back, and one field holding a
+mistyped or mispasted identifier publishes whichever advisory that identifier
+names, so the second field is what makes the target deliberate. The result says
+under `published` whether that run was the one that published it. It refuses a closed advisory, because closing
+declined the report and reversing that belongs where it was closed, and it
+reports an advisory GitHub has already published rather than patching it.
+
+Whether an advisory *should* be published is not a question any of this
+answers. An advisory whose fix has not shipped on every supported line
+discloses a working defect to people with nowhere to upgrade to.
 
 `advisory-fork-create` is the button on the advisory page, which starts the
 private fork a fix is written in before the advisory is published. It reads the

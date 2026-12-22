@@ -97,19 +97,14 @@ class EveryCapabilityWorkflow(unittest.TestCase):
                     self.assertFalse(line.strip().startswith("run:"), line.strip())
 
 
-class NothingPublishes(unittest.TestCase):
-    """No workflow offers publishing, and none can smuggle it in as a field.
+class NoWorkflowReachesAStateByAFieldOfItsOwn(unittest.TestCase):
+    """A state is reached through the capability named for it, and no other way.
 
     What a write may carry is decided by `lib.advisories.WRITABLE`, which
-    `tests/test_advisories.py` holds. What these pin is the other half: that no
+    `tests/test_advisories.py` holds. What this pins is the other half: that no
     workflow reaches that decision by a route of its own, because every one of
     them hands its fields over whole in `RC_FIELDS` and runs no shell.
     """
-
-    def test_no_capability_is_named_for_publishing(self) -> None:
-        for name in COMMANDS:
-            with self.subTest(command=name):
-                self.assertNotIn("publish", name)
 
     def test_a_write_hands_its_fields_over_whole_and_names_them_nowhere_else(self) -> None:
         for path in capability_files():
@@ -283,9 +278,10 @@ class WhatTheJobHoldingTheTokenInstalls(unittest.TestCase):
 SEALING = frozenset({"list", "get", "draft-create", "draft-update", "close"})
 """The capabilities whose result can carry an embargoed advisory's fields.
 
-The other two cannot, and so carry no recipient input: `request-cve` is refused
-unless the advisory is published, and `fork-create` reports a fork's location
-rather than an advisory.
+Every capability outside this set carries no recipient input, because no result
+of theirs can hold those fields: `request-cve` is refused unless the advisory is
+published, `publish` reports one it has just made public, and `fork-create`
+reports a fork's location rather than an advisory.
 """
 
 RECIPIENT_INPUT = "recipient:"
@@ -328,6 +324,53 @@ class TheRecipientKey(unittest.TestCase):
             start = lines.index(f"      {RECIPIENT_INPUT}")
             with self.subTest(capability=command_of(path)):
                 self.assertIn("        required: false", lines[start : start + 4])
+
+
+CONFIRMING = frozenset({"publish"})
+"""The capabilities whose form asks for the advisory's identifier twice.
+
+Publishing cannot be taken back, and a dispatch form arrives holding whatever it
+was last dispatched with, so the second identifier is what separates publishing
+this advisory from publishing that one.
+"""
+
+CONFIRMATION_INPUT = "confirm:"
+CONFIRMATION_ENVIRONMENT = "RC_CONFIRM: ${{ inputs.confirm }}"
+
+
+class TheConfirmationPublishingAsksFor(unittest.TestCase):
+    def test_every_capability_that_cannot_be_taken_back_asks_for_one(self) -> None:
+        for path in capability_files():
+            command = command_of(path)
+            with self.subTest(capability=command):
+                text = path.read_text(encoding="utf-8")
+                self.assertEqual(CONFIRMATION_INPUT in text, command in CONFIRMING)
+
+    def test_it_reaches_the_capability_from_a_field_of_its_own(self) -> None:
+        """Wired to the identifier's own field, a confirmation would match every time.
+
+        That is the one mistake the capability itself cannot catch: it compares
+        the two values it is given, and two copies of one field are equal
+        whatever was typed.
+        """
+        for path in capability_files():
+            if command_of(path) not in CONFIRMING:
+                continue
+            with self.subTest(capability=command_of(path)):
+                self.assertIn(CONFIRMATION_ENVIRONMENT, path.read_text(encoding="utf-8"))
+
+    def test_it_is_required_so_a_dispatch_cannot_leave_it_out(self) -> None:
+        """Left out, the capability faults with the token already in hand."""
+        for path in capability_files():
+            if command_of(path) not in CONFIRMING:
+                continue
+            lines = path.read_text(encoding="utf-8").split("\n")
+            start = lines.index(f"      {CONFIRMATION_INPUT}")
+            with self.subTest(capability=command_of(path)):
+                self.assertIn("        required: true", lines[start : start + 4])
+
+    def test_the_confirming_capabilities_are_ones_this_remote_control_has(self) -> None:
+        self.assertTrue(CONFIRMING <= set(COMMANDS))
 
 
 TOKEN_VARIABLE = "RC_TOKEN"

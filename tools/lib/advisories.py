@@ -4,10 +4,11 @@ Each is one capability, and each workflow under `.github/workflows` dispatches
 exactly one of them. Three properties hold across all of them, and they are what
 the remote control is for:
 
-- **Nothing here publishes.** There is no method that sets an advisory's state
-  to published, and `WRITABLE` does not hold `state`, so no payload can reach
-  `PATCH` carrying one. Publishing is the one act that cannot be taken back, and
-  it is left to a person in a browser.
+- **Publishing sets the state itself, and no write carries one.** `WRITABLE`
+  does not hold `state`, so no payload can reach `PATCH` carrying one.
+  Publishing and closing each set it from a method of their own, and publishing
+  asks for the identifier twice, because it is the one act here that cannot be
+  taken back.
 - **An act that is already public is the only one allowed outward.** Requesting
   a CVE is refused unless the advisory is published, so it cannot disclose
   anything GitHub has not disclosed.
@@ -103,6 +104,40 @@ class Capabilities:
         self._require_unpublished(ghsa, "edited")
         answer = self.client.patch(self._path(ghsa), payload, ghsa)
         return self._report(as_mapping(answer, ghsa))
+
+    def publish(self, ghsa: str, *, confirmed: str) -> Mapping[str, object]:
+        """Publish an advisory, which discloses it to everybody.
+
+        The identifier is given twice and the two have to match. This is the
+        one act here that cannot be taken back, and one field holding a
+        mistyped or mispasted identifier publishes whichever advisory that
+        identifier names, so the second field is what makes the target
+        deliberate rather than whatever was in the first.
+
+        A closed advisory is refused. Closing declined the report, and
+        publishing it from here would reverse that decision somewhere other
+        than where it was taken.
+
+        An advisory GitHub has already published is reported rather than
+        patched, because the state the dispatch asked for is the state it is
+        already in. Either way the result says under `published` whether this
+        run was the one that published it.
+        """
+        if confirmed != ghsa:
+            raise Refused(
+                f"the confirmation reads {confirmed!r} and the advisory is {ghsa!r}; "
+                "publishing asks for the identifier twice because it cannot be taken back"
+            )
+        advisory = self._fetch(ghsa)
+        if is_published(advisory):
+            return {**self._report(advisory), "published": False, "note": "GitHub has already published it"}
+        if optional_string(advisory, "state") == CLOSED:
+            raise Refused(
+                f"{ghsa} is {CLOSED}, and closing declined the report, so publishing it "
+                "is a decision taken where it was closed rather than from here"
+            )
+        answer = self.client.patch(self._path(ghsa), {"state": PUBLISHED}, ghsa)
+        return {**self._report(as_mapping(answer, ghsa)), "published": True}
 
     def close(self, ghsa: str) -> Mapping[str, object]:
         """Close an advisory that is not published, which is how a report is declined."""
@@ -268,8 +303,8 @@ def _writable(fields: Mapping[str, object]) -> Mapping[str, object]:
     refused: Sequence[str] = sorted(set(fields) - WRITABLE)
     if "state" in refused:
         raise Refused(
-            "a write may not carry state. Publishing, and closing by a state of its own, "
-            "are not acts this remote control performs"
+            "a write may not carry state. Publishing and closing each set it from a "
+            "capability of their own, so a field naming one would be a second route in"
         )
     if refused:
         raise Refused(f"these fields are not written from here: {', '.join(refused)}")

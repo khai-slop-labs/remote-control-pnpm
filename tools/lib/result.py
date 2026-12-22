@@ -7,17 +7,19 @@ The result goes to three places because each has a different reader:
   copy a caller parses, because stdout is interleaved with narration.
 - **the step summary**, so the run's own page shows it.
 
-stdout and the summary end in `SENTINEL` on a line of its own, which is their
-reader's evidence that the result is whole: a stream of lines that was cut ends
-somewhere other than that line, and a run that printed nothing would otherwise
-read like an advisory list with nothing in it.
+Each copy ends in `SENTINEL` on a line of its own, except the result file, and
+that line is the reader's evidence that the result is whole: a copy that was cut
+ends somewhere else, and a run that reported nothing would otherwise read like
+an advisory list with nothing in it.
 
-The result file is JSON and nothing else. A parser is the reader there, and it
-needs no sentinel: a document cut anywhere fails to parse, and a zero-byte file
-is not valid JSON either, so the two cases the sentinel distinguishes in a line
-stream are already distinguished here. A sentinel past the closing brace would
-instead make the file a syntax error that every caller has to strip a line from,
-which `tools/decrypt.py` did not and so could not open its own artifact.
+Wherever the result is marked up as JSON, the sentinel sits outside that markup,
+because a reader who copies the JSON out should get JSON. In the summary it
+follows the closing fence rather than sitting inside it, and the result file
+drops it altogether: a parser is that copy's only reader, and it needs no
+sentinel, since a document cut anywhere fails to parse and a zero-byte file is
+not valid JSON either. A sentinel past the closing brace instead made the file a
+syntax error that every caller had to strip a line from, which
+`tools/decrypt.py` did not and so could not open its own artifact.
 
 Workflow commands are switched off around the result, and the summary's fence is
 measured against it. An advisory's summary or description is text somebody else
@@ -78,9 +80,10 @@ def report(payload: Mapping[str, object], destination: Destination) -> None:
     if destination.result_file is not None:
         destination.result_file.write_text(document(payload), encoding="utf-8")
     if destination.summary_file is not None:
-        fence = _fence(streamed)
+        fenced = document(payload)
+        fence = _fence(fenced)
         with destination.summary_file.open("a", encoding="utf-8") as summary:
-            summary.write(f"{fence}json\n{streamed}{fence}\n")
+            summary.write(f"{fence}json\n{fenced}{fence}\n{SENTINEL}\n")
 
 
 def _path(name: str) -> Path | None:

@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lib.result import SENTINEL, Destination, document, report, text
+from lib.result import BACKTICK, MINIMUM_FENCE, SENTINEL, Destination, document, report, text
 
 PAYLOAD: dict[str, object] = {"ghsa_id": "GHSA-abcd-abcd-abcd", "state": "triage"}
 
@@ -100,6 +100,22 @@ class Files(unittest.TestCase):
             captured({"summary": "a fence ``` inside a description"}, Destination(None, summary))
             opening = summary.read_text(encoding="utf-8").split("\n")[0]
             self.assertEqual(opening, "````json")
+
+    def test_the_summary_fence_holds_json_a_reader_can_copy_out(self) -> None:
+        """A block marked `json` that carries the sentinel inside it is not JSON."""
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary.md"
+            captured(PAYLOAD, Destination(result_file=None, summary_file=summary))
+            lines = summary.read_text(encoding="utf-8").rstrip("\n").split("\n")
+            self.assertEqual(lines[-1], SENTINEL)
+            self.assertEqual(json.loads("\n".join(lines[1:-2])), PAYLOAD)
+
+    def test_the_summary_sentinel_follows_the_closing_fence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary.md"
+            captured(PAYLOAD, Destination(result_file=None, summary_file=summary))
+            lines = summary.read_text(encoding="utf-8").rstrip("\n").split("\n")
+            self.assertTrue(lines[-2].startswith(BACKTICK * MINIMUM_FENCE))
 
     def test_a_destination_of_nothing_writes_only_to_stdout(self) -> None:
         self.assertIn(SENTINEL, captured(PAYLOAD, Destination(result_file=None, summary_file=None)))

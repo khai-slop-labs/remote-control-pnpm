@@ -103,7 +103,7 @@ mode this repository is in.
 A private repository's Actions minutes are metered and a public repository's are
 not, so this repository is public and its runs are world-readable. The way
 through is to encrypt the embargoed fields to a key the run is given, and to
-leave everything that was already public in clear.
+leave in clear only what a caller needs in order to act on the result.
 
 ```bash
 python3 tools/keygen.py --out ~/.config/remote-control-pnpm/advisory-key > public-key.txt
@@ -134,13 +134,34 @@ key that does leak opens one result.
 
 ### What stays in clear
 
-The identifier, the state, the timestamps, the page, the names of the fields
-that were sealed, and the scheme they were sealed with. None of that is
-embargoed, and a run whose result will not open is far harder to diagnose
-without it. A published advisory passes through unencrypted, because encrypting
-what GitHub already discloses would hide it from the reader for nothing. A
-temporary private fork is reported in clear for the same reason: no field of one
-names the defect.
+The identifier, the names of the fields that were sealed, and the scheme they
+were sealed with.
+
+The identifier is not public. GitHub mints it when a report is filed, and the
+page 404s for anyone without access to the repository it was filed on. It is
+kept in clear because a caller addresses a follow-up dispatch with it, and
+because a run whose result will not open cannot be diagnosed without knowing
+which advisory it was for. Everything else, the state and the timestamps
+included, is sealed: a log that carried the state would tell a reader which
+reports were closed without ever being published, and GitHub discloses that
+nowhere else.
+
+The field names are the same for every advisory GitHub serves, and they
+separate a field that was sealed from one the advisory never carried.
+
+A published advisory passes through unencrypted, because encrypting what GitHub
+already discloses would hide it from the reader for nothing. A temporary private
+fork is reported in clear for the same reason: no field of one names the defect.
+
+### What sealing the state does not cover
+
+A dispatch's own inputs are as readable as its log. Asking `advisory-list` for
+one state therefore discloses the state of every advisory it returns, however
+little each record carries, because the request named it. Sealing each record's
+state narrows what a reader learns from a listing of `any`, and from a
+`advisory-get`, to the identifiers alone. It does not make a filtered listing
+private. Where that matters, ask for `any` and read the states from the opened
+result.
 
 ### What a key has to be
 

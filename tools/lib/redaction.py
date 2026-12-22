@@ -18,13 +18,18 @@ except the key it names:
   Whoever holds the matching private key reads them with `tools/decrypt.py`, and
   the log holds ciphertext for everyone else.
 
-An advisory that is none of those is cut to `OPEN_FIELDS`, which say that it
-exists and where its page is, and say nothing about what it is.
+An advisory that is none of those is cut to `OPEN_FIELDS`, which name it and
+say nothing else about it. Its state is sealed with the rest, so a reader of the
+log cannot tell an advisory still in triage from one that was closed without
+ever being published, which is a fact GitHub discloses nowhere else.
 
-What stays in clear, in every case, is everything that was already public:
-`OPEN_FIELDS`, and the names of the fields that were sealed. The names are the
-same for every advisory GitHub serves, so they disclose nothing, and a run whose
-result is unreadable is far harder to diagnose without them.
+What stays in clear is the identifier and the names of the fields that were
+sealed. The identifier is not public either: GitHub mints it when a report is
+filed and the page 404s for anyone without access. It is kept in clear because a
+caller addresses a follow-up dispatch with it, and because a run whose result
+will not open cannot be diagnosed without knowing which advisory it was for. The
+field names are the same for every advisory GitHub serves, and they separate a
+field that was sealed from one the advisory never carried.
 """
 
 from __future__ import annotations
@@ -38,16 +43,15 @@ from . import sealed
 from .errors import Fault
 from .states import PUBLISHED
 
-OPEN_FIELDS = ("ghsa_id", "state", "created_at", "updated_at", "html_url")
+OPEN_FIELDS = ("ghsa_id",)
 """The fields an embargoed advisory may show in a log that anyone can read."""
 
 SEALED_NOTE = "sealed"
 REDACTED_NOTE = "redacted"
 REDACTED_REASON = (
     "This advisory is not published and the control repository is not private, "
-    "so only its identifier and its page are shown. Dispatch a recipient key to "
-    "receive the rest encrypted, read it on GitHub, or make the control "
-    "repository private."
+    "so only its identifier is shown. Dispatch a recipient key to receive the "
+    "rest encrypted, read it on GitHub, or make the control repository private."
 )
 
 

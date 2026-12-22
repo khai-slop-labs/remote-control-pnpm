@@ -66,10 +66,13 @@ class Reach:
     """Whether it did."""
 
     def report(self) -> Mapping[str, object]:
-        """The record a run writes, which carries no field a cut would hide.
+        """The record a run writes, which names no advisory.
 
-        An advisory's state travels in clear already, so a reader who may see the
-        identifiers can derive this anyway.
+        It says whether the listing as a whole carried something GitHub does not
+        disclose, which is what separates a token that cannot see embargoed
+        advisories from a repository that has none. A reader learns that one of
+        the records is unpublished, not which one, because every record's own
+        state is sealed.
         """
         if not self.demanded:
             return {"proven": False, "demanded": False}

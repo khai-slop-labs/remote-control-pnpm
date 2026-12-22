@@ -74,8 +74,23 @@ class PublicControlRepository(unittest.TestCase):
         self.assertFalse(was_redacted(reported))
 
     def test_an_open_field_that_is_absent_is_not_invented(self) -> None:
-        reported = project({"ghsa_id": "GHSA-abcd-abcd-abcd", "state": "draft"}, control_is_private=False)
-        self.assertEqual(set(reported), {"ghsa_id", "state", REDACTED_NOTE})
+        reported = project({"state": "draft"}, control_is_private=False)
+        self.assertEqual(set(reported), {REDACTED_NOTE})
+
+    def test_only_the_identifier_travels_in_clear(self) -> None:
+        """Widening this is the disclosure the seal exists to prevent, so it fails here.
+
+        A log that carries an advisory's state tells a reader which reports were
+        closed without ever being published, which GitHub discloses nowhere else.
+        """
+        self.assertEqual(OPEN_FIELDS, ("ghsa_id",))
+
+    def test_the_state_is_sealed_with_the_rest(self) -> None:
+        reported = project(EMBARGOED, control_is_private=False)
+        self.assertNotIn("state", reported)
+        for name in ("created_at", "updated_at", "html_url"):
+            with self.subTest(field=name):
+                self.assertNotIn(name, reported)
 
 
 class PrivateControlRepository(unittest.TestCase):

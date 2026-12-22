@@ -276,6 +276,18 @@ Install the hooks once:
 just install-git-hooks
 ```
 
+### Pushing
+
+[`.claude/settings.json`](.claude/settings.json) pre-approves `git push`, so a
+session working here lands its own commits instead of stopping for approval on
+each one. The check that makes that safe is `pre-push`, which runs the
+credential scan and the message checks again over every commit the push would
+send, so a push is judged by something that reads the commits rather than by a
+prompt that reads the command.
+
+The rule is tracked, so it reaches every clone. It covers `git push` and nothing
+else; ask the owner before widening it.
+
 ### Never publish a credential
 
 This repository is public, so a commit is a publication and rewriting the

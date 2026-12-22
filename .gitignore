@@ -8,3 +8,7 @@ __pycache__/
 # is the third of three guards rather than the only one.
 advisory-key
 *.key
+
+# A per-checkout permission override. The repository's own rules are in
+# `.claude/settings.json`; this one belongs to whoever cloned it and is not shared.
+.claude/settings.local.json

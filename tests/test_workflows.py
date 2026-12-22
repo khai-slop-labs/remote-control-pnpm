@@ -121,16 +121,27 @@ class NothingPublishes(unittest.TestCase):
                 self.assertEqual(text.count("RC_FIELDS"), 1)
 
 
+ENTRY_POINT = 'run: python3 tools/advisory.py "$RC_COMMAND"'
+
+ACTION_COMMANDS = ["run: pip install -r tools/requirements.txt", ENTRY_POINT]
+"""Every command the shared action runs, in order.
+
+The shell is held to this list rather than to a count of it. What makes these
+reviewable without a typechecker is that each is one fixed command carrying no
+dispatch input, which a count would not say.
+"""
+
+
 class TheSharedAction(unittest.TestCase):
-    """The shell in this repository is one command, and it is in this file.
+    """The shell in this repository is in this file, and is this list.
 
     Everything the step used to do in shell is in `lib/result.py`, under mypy
-    and `tests/test_result.py`. What is left has to stay one command, because a
-    second line of it would be shell that nothing checks again.
+    and `tests/test_result.py`. What is left is the install the capability's
+    imports need and the entry point itself.
     """
 
-    def test_its_one_command_is_the_entry_point(self) -> None:
-        self.assertEqual(_run_lines(), ['run: python3 tools/advisory.py "$RC_COMMAND"'])
+    def test_it_runs_those_commands_and_no_others(self) -> None:
+        self.assertEqual(_run_lines(), ACTION_COMMANDS)
 
     def test_it_holds_none_of_the_shell_that_had_to_stay_as_written(self) -> None:
         text = (repository_root() / ACTION).read_text()
@@ -142,6 +153,22 @@ class TheSharedAction(unittest.TestCase):
     def test_the_artifact_is_the_file_the_capability_was_told_to_write(self) -> None:
         text = (repository_root() / ACTION).read_text()
         self.assertEqual(_value(text, "RC_RESULT:"), _value(text, "path:"))
+
+
+def capability_step() -> list[str]:
+    """The lines of the action's step that runs the entry point.
+
+    A step runs until the next one, so this ends at the following `- ` at the
+    same indentation, or at the end of the file for the last step.
+    """
+    lines = (repository_root() / ACTION).read_text().split("\n")
+    start = next(number for number, line in enumerate(lines) if CAPABILITY_STEP in line)
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    for number in range(start + 1, len(lines)):
+        line = lines[number]
+        if line.strip().startswith("- ") and len(line) - len(line.lstrip()) == indent:
+            return lines[start:number]
+    return lines[start:]
 
 
 def _run_lines() -> list[str]:
@@ -156,6 +183,44 @@ def _value(text: str, key: str) -> str:
     if len(found) != 1:
         raise AssertionError(f"{key} appears {len(found)} times in the shared action")
     return found[0]
+
+
+RUNTIME_REQUIREMENTS = Path("tools/requirements.txt")
+DEV_REQUIREMENTS = Path("tools/requirements-dev.txt")
+CHECKERS = ("mypy", "ruff")
+
+
+class WhatTheJobHoldingTheTokenInstalls(unittest.TestCase):
+    """It installs what the capability imports, and nothing that checks it.
+
+    A run reached the entry point without `cryptography` once and failed at the
+    import with the token already in hand, which is why the install is pinned
+    here rather than left to whoever reads the action.
+    """
+
+    def test_the_action_installs_the_runtime_requirements(self) -> None:
+        self.assertIn(f"run: pip install -r {RUNTIME_REQUIREMENTS}", _run_lines())
+
+    def test_those_requirements_name_no_checker(self) -> None:
+        text = (repository_root() / RUNTIME_REQUIREMENTS).read_text()
+        for checker in CHECKERS:
+            with self.subTest(checker=checker):
+                self.assertNotIn(checker, text)
+
+    def test_the_checkers_are_asked_for_separately(self) -> None:
+        text = (repository_root() / DEV_REQUIREMENTS).read_text()
+        for checker in CHECKERS:
+            with self.subTest(checker=checker):
+                self.assertIn(checker, text)
+
+    def test_every_requirement_names_one_version(self) -> None:
+        """A job holding a token does not pick up a release nobody has read."""
+        for requirements in (RUNTIME_REQUIREMENTS, DEV_REQUIREMENTS):
+            for line in (repository_root() / requirements).read_text().split("\n"):
+                if not line.strip() or line.startswith("-r "):
+                    continue
+                with self.subTest(requirement=line):
+                    self.assertIn("==", line)
 
 
 SEALING = frozenset({"list", "get", "draft-create", "draft-update", "close"})
@@ -238,21 +303,17 @@ class WhereTheTokenReaches(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertEqual(path.read_text().count(SECRET), 1)
 
-    def test_the_action_sets_it_on_the_step_that_runs_the_entry_point(self) -> None:
-        lines = (repository_root() / ACTION).read_text().split("\n")
-        step = next(number for number, line in enumerate(lines) if CAPABILITY_STEP in line)
-        command = next(number for number, line in enumerate(lines) if line.strip().startswith("run:"))
-        holding = [number for number, line in enumerate(lines) if TOKEN_VARIABLE in line]
-        self.assertEqual(len(holding), 1, "the action sets the token once")
-        self.assertTrue(step < holding[0] < command, "it is set inside that step")
+    def test_the_action_names_it_once(self) -> None:
+        self.assertEqual((repository_root() / ACTION).read_text().count(TOKEN_VARIABLE), 1)
 
-    def test_the_actions_the_job_also_runs_are_not_given_it(self) -> None:
-        """Checkout, the interpreter and the upload each hold a step of their own."""
-        lines = (repository_root() / ACTION).read_text().split("\n")
-        command = next(number for number, line in enumerate(lines) if line.strip().startswith("run:"))
-        for number, line in enumerate(lines):
-            if line.strip().startswith("- uses:"):
-                with self.subTest(step=line.strip()):
-                    self.assertNotEqual(number, command)
-        after = "\n".join(lines[command:])
-        self.assertNotIn(TOKEN_VARIABLE, after)
+    def test_that_one_place_is_the_step_that_runs_the_entry_point(self) -> None:
+        step = capability_step()
+        self.assertEqual(len([line for line in step if TOKEN_VARIABLE in line]), 1)
+        self.assertIn(ENTRY_POINT, [line.strip() for line in step])
+
+    def test_no_other_step_of_the_action_is_given_it(self) -> None:
+        """The interpreter, the install and the upload each hold a step of their own."""
+        whole = (repository_root() / ACTION).read_text().split("\n")
+        for line in [one for one in whole if one not in capability_step()]:
+            with self.subTest(line=line.strip()):
+                self.assertNotIn(TOKEN_VARIABLE, line)

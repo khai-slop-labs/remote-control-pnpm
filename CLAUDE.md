@@ -220,6 +220,16 @@ capability ignores reads as encryption that is not happening.
 
 ### Before committing
 
+Install what the scripts need and what checks them, once:
+
+```bash
+pip install -r tools/requirements-dev.txt
+```
+
+[`tools/requirements.txt`](tools/requirements.txt) is the runtime half of that
+and is what a capability run installs, so that a job holding the token installs
+what the capability imports and no checker.
+
 ```bash
 just check
 ```

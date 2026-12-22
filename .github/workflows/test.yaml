@@ -29,8 +29,8 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install mypy and ruff
-        run: pip install -r tools/requirements.txt
+      - name: Install what the scripts need and what checks them
+        run: pip install -r tools/requirements-dev.txt
 
       - name: Install just
         uses: taiki-e/install-action@v2

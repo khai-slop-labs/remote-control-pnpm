@@ -26,6 +26,15 @@ runs:
       with:
         python-version: '3.12'
 
+    - name: Install what the capability imports
+      shell: bash
+      # The capability imports `cryptography` to seal an embargoed advisory,
+      # and a run that reached the entry point without it failed at the import
+      # with the token already in hand. `tools/requirements.txt` holds what the
+      # capability needs and not what checks it, so no checker is installed
+      # into a job that holds a token.
+      run: pip install -r tools/requirements.txt
+
     - name: Run the capability
       shell: bash
       env:

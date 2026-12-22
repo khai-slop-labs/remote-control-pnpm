@@ -14,6 +14,15 @@ install-git-hooks:
 uninstall-git-hooks:
     git config --unset core.hooksPath 2>/dev/null || true
 
+# Recompile both lockfiles from the .in files beside them, hashes included.
+# `--universal` resolves for every platform at once, so one lock serves CI and
+# a checkout on any machine. The version has to be the one the workflows set.
+lock:
+    uv pip compile tools/requirements.in --universal --generate-hashes \
+      --python-version 3.12 --output-file tools/requirements.txt
+    uv pip compile tools/requirements-dev.in --universal --generate-hashes \
+      --python-version 3.12 --output-file tools/requirements-dev.txt
+
 # Check the types, the lints and the formatting of the Python
 check-python:
     {{ python }} -m mypy

@@ -123,7 +123,7 @@ class NothingPublishes(unittest.TestCase):
 
 ENTRY_POINT = 'run: python3 tools/advisory.py "$RC_COMMAND"'
 
-ACTION_COMMANDS = ["run: pip install -r tools/requirements.txt", ENTRY_POINT]
+ACTION_COMMANDS = ["run: pip install --require-hashes -r tools/requirements.txt", ENTRY_POINT]
 """Every command the shared action runs, in order.
 
 The shell is held to this list rather than to a count of it. What makes these
@@ -185,42 +185,99 @@ def _value(text: str, key: str) -> str:
     return found[0]
 
 
-RUNTIME_REQUIREMENTS = Path("tools/requirements.txt")
-DEV_REQUIREMENTS = Path("tools/requirements-dev.txt")
+RUNTIME_LOCK = Path("tools/requirements.txt")
+DEV_LOCK = Path("tools/requirements-dev.txt")
+LOCKS = (RUNTIME_LOCK, DEV_LOCK)
+TEST_WORKFLOW = Path(".github/workflows/test.yaml")
 CHECKERS = ("mypy", "ruff")
+HASH_FLAG = "--require-hashes"
+HASH_PREFIX = "--hash=sha256:"
+INTERPRETER = "3.12"
+
+
+def requirements_in(lock: Path) -> list[str]:
+    """The lines of a lock that name a package, without its hashes or its header.
+
+    A hash is indented under the requirement it belongs to and the header is
+    commented, so a line starting with anything else names a package.
+    """
+    lines = (repository_root() / lock).read_text().split("\n")
+    return [line for line in lines if line and not line.startswith((" ", "#"))]
 
 
 class WhatTheJobHoldingTheTokenInstalls(unittest.TestCase):
-    """It installs what the capability imports, and nothing that checks it.
+    """It installs what the capability imports, by hash, and nothing that checks it.
 
     A run reached the entry point without `cryptography` once and failed at the
     import with the token already in hand, which is why the install is pinned
-    here rather than left to whoever reads the action.
+    here rather than left to whoever reads the action. Pinning that one package
+    left `cffi` and `pycparser` to arrive from whatever PyPI served that minute,
+    which is why the whole tree is locked and every hash is checked.
     """
 
-    def test_the_action_installs_the_runtime_requirements(self) -> None:
-        self.assertIn(f"run: pip install -r {RUNTIME_REQUIREMENTS}", _run_lines())
+    def test_the_action_installs_the_runtime_lock_by_hash(self) -> None:
+        self.assertIn(f"run: pip install {HASH_FLAG} -r {RUNTIME_LOCK}", _run_lines())
 
-    def test_those_requirements_name_no_checker(self) -> None:
-        text = (repository_root() / RUNTIME_REQUIREMENTS).read_text()
+    def test_the_checks_install_their_own_lock_by_hash(self) -> None:
+        text = (repository_root() / TEST_WORKFLOW).read_text()
+        self.assertIn(f"pip install {HASH_FLAG} -r {DEV_LOCK}", text)
+
+    def test_the_runtime_lock_names_no_checker(self) -> None:
+        text = (repository_root() / RUNTIME_LOCK).read_text()
         for checker in CHECKERS:
             with self.subTest(checker=checker):
                 self.assertNotIn(checker, text)
 
     def test_the_checkers_are_asked_for_separately(self) -> None:
-        text = (repository_root() / DEV_REQUIREMENTS).read_text()
+        text = (repository_root() / DEV_LOCK).read_text()
         for checker in CHECKERS:
             with self.subTest(checker=checker):
                 self.assertIn(checker, text)
 
     def test_every_requirement_names_one_version(self) -> None:
-        """A job holding a token does not pick up a release nobody has read."""
-        for requirements in (RUNTIME_REQUIREMENTS, DEV_REQUIREMENTS):
-            for line in (repository_root() / requirements).read_text().split("\n"):
-                if not line.strip() or line.startswith("-r "):
+        for lock in LOCKS:
+            for requirement in requirements_in(lock):
+                with self.subTest(lock=lock.name, requirement=requirement):
+                    self.assertIn("==", requirement)
+
+    def test_every_requirement_carries_a_hash(self) -> None:
+        """`--require-hashes` refuses a whole file for one missing hash, saying little."""
+        for lock in LOCKS:
+            hashed: set[str] = set()
+            named: str | None = None
+            for line in (repository_root() / lock).read_text().split("\n"):
+                if line and not line.startswith((" ", "#")):
+                    named = line
+                elif HASH_PREFIX in line and named is not None:
+                    hashed.add(named)
+            for requirement in requirements_in(lock):
+                with self.subTest(lock=lock.name, requirement=requirement):
+                    self.assertIn(requirement, hashed)
+
+    def test_each_lock_holds_what_its_input_asked_for(self) -> None:
+        """An edited `.in` that nobody recompiled would otherwise pass every check."""
+        for lock in LOCKS:
+            asked = (repository_root() / lock.with_suffix(".in")).read_text()
+            locked = (repository_root() / lock).read_text()
+            for line in asked.split("\n"):
+                if not line.strip() or line.startswith(("#", "-r ")):
                     continue
-                with self.subTest(requirement=line):
-                    self.assertIn("==", line)
+                with self.subTest(lock=lock.name, requirement=line.strip()):
+                    self.assertIn(line.strip(), locked)
+
+    def test_each_lock_was_compiled_rather_than_written(self) -> None:
+        """A hand-edited lock is one whose hashes nobody generated."""
+        for lock in LOCKS:
+            with self.subTest(lock=lock.name):
+                self.assertIn("autogenerated", (repository_root() / lock).read_text())
+
+    def test_the_locks_are_compiled_for_the_interpreter_the_workflows_set(self) -> None:
+        """A lock resolved for another version can name a dependency this one lacks."""
+        recipe = (repository_root() / "justfile").read_text()
+        self.assertIn(f"--python-version {INTERPRETER}", recipe)
+        for workflow in (ACTION, TEST_WORKFLOW):
+            with self.subTest(workflow=workflow.name):
+                self.assertIn(f"python-version: '{INTERPRETER}'", (repository_root() / workflow).read_text())
 
 
 SEALING = frozenset({"list", "get", "draft-create", "draft-update", "close"})

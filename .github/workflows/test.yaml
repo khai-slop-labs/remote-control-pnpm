@@ -28,9 +28,11 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/requirements-dev.txt
 
       - name: Install what the scripts need and what checks them
-        run: pip install -r tools/requirements-dev.txt
+        run: pip install --require-hashes -r tools/requirements-dev.txt
 
       - name: Install just
         uses: taiki-e/install-action@v2

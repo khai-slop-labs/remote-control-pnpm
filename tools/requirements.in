@@ -1,0 +1,2 @@
+# What a capability imports at run time. Compiled to requirements.txt by `just lock`.
+cryptography==50.0.1

@@ -223,12 +223,25 @@ capability ignores reads as encryption that is not happening.
 Install what the scripts need and what checks them, once:
 
 ```bash
-pip install -r tools/requirements-dev.txt
+pip install --require-hashes -r tools/requirements-dev.txt
 ```
 
-[`tools/requirements.txt`](tools/requirements.txt) is the runtime half of that
-and is what a capability run installs, so that a job holding the token installs
-what the capability imports and no checker.
+Both `.txt` files are lockfiles compiled from the `.in` files beside them, and
+each holds every transitive requirement with its hashes. `--require-hashes`
+refuses the whole file if one requirement is missing one.
+[`tools/requirements.txt`](tools/requirements.txt) is the runtime half and is
+what a capability run installs, so that a job holding the token installs what
+the capability imports and no checker.
+
+To change a version, edit the `.in` file and recompile both:
+
+```bash
+just lock
+```
+
+That needs [uv](https://docs.astral.sh/uv/), which compiles the locks and never
+runs in a workflow: a capability installs with the interpreter's own pip, so the
+job that holds the token gains no tool for the lock's sake.
 
 ```bash
 just check

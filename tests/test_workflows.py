@@ -330,9 +330,10 @@ class TheRecipientKey(unittest.TestCase):
 CONFIRMING = frozenset({"publish"})
 """The capabilities whose form asks for the advisory's identifier twice.
 
-Publishing cannot be taken back, and a dispatch form arrives holding whatever it
-was last dispatched with, so the second identifier is what separates publishing
-this advisory from publishing that one.
+Publishing cannot be taken back, and one field holding a mistyped or mispasted
+identifier publishes whichever advisory that identifier names. The second field
+is what makes the target deliberate rather than whatever the first happened to
+hold.
 """
 
 CONFIRMATION_INPUT = "confirm:"

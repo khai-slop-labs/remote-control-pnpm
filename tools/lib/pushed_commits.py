@@ -24,7 +24,7 @@ from pathlib import Path
 from . import patch, secrets
 from .commit_checks import CHECKS
 from .commit_message import from_stored
-from .gitcmd import git_output
+from .gitcmd import git_output, git_succeeds
 
 DELETED = "(delete)"
 ZERO = "0"
@@ -53,19 +53,48 @@ def is_absent(sha: str) -> bool:
     return sha == "" or set(sha) == {ZERO}
 
 
+def is_held(repo: Path, sha: str) -> bool:
+    """Whether this clone holds the commit `sha` names.
+
+    Git hands the hook the remote's tip as it is now, which a clone that has not
+    fetched since somebody else pushed does not have.
+    """
+    return git_succeeds(["cat-file", "-e", f"{sha}^{{commit}}"], cwd=repo)
+
+
+def listed(local: str, remote: str, *, from_remote: bool) -> list[str]:
+    """The `rev-list` arguments for one update.
+
+    `from_remote` is whether the remote's tip can be named here. Where it cannot,
+    the range cannot be asked for and what no remote is known to hold is asked
+    for instead, which over-reports at worst: a commit every remote already has
+    is scanned again, and scanning a commit twice costs nothing.
+    """
+    if from_remote:
+        return ["rev-list", f"{remote}..{local}"]
+    return ["rev-list", f"--max-count={NEW_BRANCH_LIMIT}", local, "--not", "--remotes"]
+
+
 def revisions(repo: Path, local: str, remote: str) -> list[str]:
     """The commits this update would send, newest first.
 
     A branch the remote does not have yet is cut to what no remote holds, so a
     first push of a fork does not re-check the whole history it was forked from.
+    A remote tip this clone has not fetched is read the same way, for the same
+    reason: neither can be named, so neither can begin a range.
+
+    `rev-list` answers a range naming an object it has never seen with status
+    128, and this hook died of that with a traceback naming a module nobody
+    pushing has heard of. The push failed, which was right, but it failed before
+    git could say the remote was ahead, so the one useful sentence never
+    appeared. Skipping the scan instead would be worse than the traceback:
+    `--force` is not refused by git, so the commits would reach a public
+    repository with nothing having read them.
     """
     if is_absent(local):
         return []
-    if is_absent(remote):
-        listed = ["rev-list", f"--max-count={NEW_BRANCH_LIMIT}", local, "--not", "--remotes"]
-    else:
-        listed = ["rev-list", f"{remote}..{local}"]
-    return [line for line in git_output(listed, cwd=repo).split("\n") if line]
+    from_remote = not is_absent(remote) and is_held(repo, remote)
+    return [line for line in git_output(listed(local, remote, from_remote=from_remote), cwd=repo).split("\n") if line]
 
 
 def message(repo: Path, revision: str) -> str:

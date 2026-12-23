@@ -368,6 +368,19 @@ still carries the listing and the reason.
 
 ## Development
 
+Install what the scripts need and what checks them, once per checkout:
+
+```bash
+pip install --require-hashes -r tools/requirements-dev.txt
+```
+
+Both lockfiles are compiled from the `.in` files beside them and carry every
+transitive requirement with its hashes, so one missing hash refuses the whole
+file rather than installing most of it.
+[`test.yaml`](.github/workflows/test.yaml) installs this same file, which is
+what makes a checkout's verdict and CI's the same verdict: a checker of another
+version answers a question nobody asked.
+
 The Python is typed, linted and tested.
 [`test.yaml`](.github/workflows/test.yaml) runs the same three commands a
 checkout does:

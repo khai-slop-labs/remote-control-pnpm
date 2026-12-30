@@ -7,7 +7,9 @@ only for an advisory GitHub has already disclosed.
 
 from __future__ import annotations
 
+import io
 import unittest
+from contextlib import redirect_stderr
 
 from fake import Transport, advisory
 from lib import reach, token
@@ -594,3 +596,70 @@ class WhatTheListingSaysOfTheToken(unittest.TestCase):
         with self.assertRaises(Refused) as refusal:
             subject.list(None)
         self.assertIn("delete_repo", str(refusal.exception))
+
+
+MARKER = "EMBARGOED-MARKER-DO-NOT-PUBLISH"
+"""Text standing for a plaintext that arrived sealed and must not be reported."""
+
+ECHOED = {"message": f"Validation failed: {MARKER}"}
+"""An answer of the shape GitHub gives when it quotes back what it declined."""
+
+
+class NothingASealedRequestCarriedIsReported(unittest.TestCase):
+    """The plaintext of a sealed input reaches GitHub and no log.
+
+    This is the risk the sealing is spent on. The key can be handled perfectly
+    and the scheme is still worthless if one error path quotes what it was given,
+    because a run's log is public, permanent, and read by whoever cares to. So
+    every way out of a capability is asked the same question, for each of the
+    three inputs that can carry an advisory's own text.
+    """
+
+    def test_a_comment_refused_by_github_reports_none_of_it(self) -> None:
+        subject, _ = with_transport({f"POST {BASE}/{DRAFT}/comments": (422, ECHOED)})
+        with self.assertRaises(Refused) as caught:
+            subject.create_comment(DRAFT, MARKER, confidential=True)
+        self.assertNotIn(MARKER, str(caught.exception))
+
+    def test_a_draft_refused_by_github_reports_none_of_it(self) -> None:
+        subject, _ = with_transport({f"POST {BASE}": (422, ECHOED)})
+        with self.assertRaises(Refused) as caught:
+            subject.create_draft({"summary": MARKER}, confidential=True)
+        self.assertNotIn(MARKER, str(caught.exception))
+
+    def test_an_edit_refused_by_github_reports_none_of_it(self) -> None:
+        subject, _ = with_transport(
+            {
+                f"GET {BASE}/{DRAFT}": (200, advisory(DRAFT, "triage")),
+                f"PATCH {BASE}/{DRAFT}": (422, ECHOED),
+            }
+        )
+        with self.assertRaises(Refused) as caught:
+            subject.update(DRAFT, {"summary": MARKER}, confidential=True)
+        self.assertNotIn(MARKER, str(caught.exception))
+
+    def test_the_narration_of_a_sealed_comment_holds_none_of_it(self) -> None:
+        """stderr is in the same log stdout is, so it is held to the same rule."""
+        subject, _ = with_transport({f"POST {BASE}/{DRAFT}/comments": (201, COMMENT)})
+        narration = io.StringIO()
+        with redirect_stderr(narration):
+            subject.create_comment(DRAFT, MARKER, confidential=True)
+        self.assertNotIn(MARKER, narration.getvalue())
+
+    def test_the_result_of_a_sealed_comment_holds_none_of_it(self) -> None:
+        subject, _ = with_transport({f"POST {BASE}/{DRAFT}/comments": (201, COMMENT)})
+        reported = subject.create_comment(DRAFT, MARKER, confidential=True)
+        self.assertNotIn(MARKER, repr(reported))
+
+    def test_github_still_receives_the_plaintext_it_is_meant_to(self) -> None:
+        """Withholding it from the log is the point; withholding it from GitHub is not."""
+        subject, transport = with_transport({f"POST {BASE}/{DRAFT}/comments": (201, COMMENT)})
+        subject.create_comment(DRAFT, MARKER, confidential=True)
+        self.assertEqual(transport.calls[-1].body, {"body": MARKER})
+
+    def test_an_input_in_the_clear_is_not_treated_as_sealed(self) -> None:
+        """Its text is already public, and GitHub's wording is worth more than silence."""
+        subject, _ = with_transport({f"POST {BASE}/{DRAFT}/comments": (422, ECHOED)})
+        with self.assertRaises(Refused) as caught:
+            subject.create_comment(DRAFT, "a body typed in the clear")
+        self.assertIn(MARKER, str(caught.exception))

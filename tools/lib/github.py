@@ -99,17 +99,31 @@ class Client:
         items, headers = self._exchange("GET", path, None, what)
         return Page(items=items, after=next_cursor(header_value(headers, LINK_HEADER)))
 
-    def post(self, path: str, payload: Mapping[str, object], what: str) -> object:
-        return self._send("POST", path, payload, what)
+    def post(self, path: str, payload: Mapping[str, object], what: str, *, confidential: bool = False) -> object:
+        return self._send("POST", path, payload, what, confidential=confidential)
 
-    def patch(self, path: str, payload: Mapping[str, object], what: str) -> object:
-        return self._send("PATCH", path, payload, what)
+    def patch(self, path: str, payload: Mapping[str, object], what: str, *, confidential: bool = False) -> object:
+        return self._send("PATCH", path, payload, what, confidential=confidential)
 
-    def _send(self, method: str, path: str, payload: Mapping[str, object] | None, what: str) -> object:
-        return self._exchange(method, path, payload, what)[0]
+    def _send(
+        self,
+        method: str,
+        path: str,
+        payload: Mapping[str, object] | None,
+        what: str,
+        *,
+        confidential: bool = False,
+    ) -> object:
+        return self._exchange(method, path, payload, what, confidential=confidential)[0]
 
     def _exchange(
-        self, method: str, path: str, payload: Mapping[str, object] | None, what: str
+        self,
+        method: str,
+        path: str,
+        payload: Mapping[str, object] | None,
+        what: str,
+        *,
+        confidential: bool = False,
     ) -> tuple[object, Mapping[str, str]]:
         """What GitHub answered, and the headers it answered with."""
         body = json.dumps(payload).encode() if payload is not None else None
@@ -122,7 +136,7 @@ class Client:
         # failed is diagnosed by the status, which says more than a scope would.
         if 200 <= answer.status < 300:
             self.seen.append(require_accepted(answer.headers))
-        return _read(answer.status, answer.body, method, path, what), answer.headers
+        return _read(answer.status, answer.body, method, path, what, confidential), answer.headers
 
     def _headers(self, sending: bool) -> Mapping[str, str]:
         headers = {
@@ -136,13 +150,21 @@ class Client:
         return headers
 
 
-def _read(status: int, answer: bytes, method: str, path: str, what: str) -> object:
-    """The parsed body of an answer, or the error its status calls for."""
+def _read(status: int, answer: bytes, method: str, path: str, what: str, confidential: bool = False) -> object:
+    """The parsed body of an answer, or the error its status calls for.
+
+    `confidential` says the request carried text that was sealed to this control
+    rather than typed in the clear. GitHub's own words for a declined request are
+    then not repeated: a validation message can quote the value it declined, and
+    repeating it here would publish, in a log everyone reads, the one thing the
+    sealing was for. The status still says what happened, and the length still
+    says GitHub answered with something.
+    """
     if status == NO_CONTENT or not answer:
         return None
     if 200 <= status < 300:
         return _parse(answer, f"{method} {path}")
-    detail = _message(answer)
+    detail = _withheld(answer) if confidential else _message(answer)
     if status in {401, 403}:
         raise Fault(f"the token was refused for {method} {path}: {detail}")
     if status == 404:
@@ -155,6 +177,17 @@ def _read(status: int, answer: bytes, method: str, path: str, what: str) -> obje
     if status == 422:
         raise Refused(f"GitHub declined the request for {what}: {detail}")
     raise Fault(f"{method} {path} answered {status}: {detail}")
+
+
+def _withheld(answer: bytes) -> str:
+    """What is said of an answer to a sealed request instead of what it said.
+
+    GitHub's wording is withheld whole rather than searched for the plaintext.
+    A scan would have to match text GitHub may have re-encoded, truncated or
+    normalised, and a scrubber that usually works is worse than none: it reads
+    as a guarantee.
+    """
+    return f"{len(answer)} bytes, not shown because the request was sealed"
 
 
 def _parse(answer: bytes, what: str) -> object:

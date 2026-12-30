@@ -14,6 +14,7 @@ from pathlib import Path
 
 from advisory import COMMANDS
 from lib.layout import repository_root, workflows
+from lib.sealed import SEALS_INPUT
 
 CAPABILITY_PREFIX = "advisory-"
 REPOSITORY = "khai-slop-labs/remote-control-pnpm"
@@ -386,7 +387,7 @@ why these tests hold the description and not only the wiring.
 
 BODY_INPUT = "body:"
 BODY_ENVIRONMENT = "RC_BODY: ${{ inputs.body }}"
-BODY_DESCRIPTION = "description: 'The comment. This run log is public, so write only text that may be published'"
+BODY_DESCRIPTION = "description: 'The comment. In the clear this public run log holds it; seal it with tools/seal.py'"
 """The warning a dispatcher reads, held word for word rather than by a keyword.
 
 A check for one word is not a check for the warning. A description reading
@@ -447,6 +448,100 @@ class TheBodyACommentCarries(unittest.TestCase):
 
     def test_the_commenting_capabilities_are_ones_this_remote_control_has(self) -> None:
         self.assertTrue(COMMENTING <= set(COMMANDS))
+
+
+CONTROL_SECRET = "secrets.RC_CONTROL_KEY"
+CONTROL_VARIABLE = "RC_CONTROL_KEY"
+CONTROL_HANDOVER = f"control_key: ${{{{ {CONTROL_SECRET} }}}}"
+CONTROL_WORKFLOW = Path(".github/workflows/control-key.yaml")
+SEALED_DESCRIPTIONS = {
+    "comment-create": "seal it with tools/seal.py",
+    "draft-create": "seal it with tools/seal.py",
+    "draft-update": "seal it with tools/seal.py",
+}
+
+
+class TheKeyThatOpensASealedInput(unittest.TestCase):
+    """Only the capabilities whose input can be embargoed are given one.
+
+    A capability addressed by an identifier and a state carries nothing worth
+    sealing, so it is handed no key that decrypts. The control holding a
+    decrypting key at all is the change this makes to what the control is, and
+    confining it to three capabilities is what keeps that change as small as the
+    purpose allows.
+    """
+
+    def test_only_a_capability_that_takes_a_sealed_input_is_given_one(self) -> None:
+        for path in capability_files():
+            command = command_of(path)
+            with self.subTest(capability=command):
+                self.assertEqual(CONTROL_HANDOVER in path.read_text(), command in SEALS_INPUT)
+
+    def test_each_of_those_reads_it_from_the_one_secret(self) -> None:
+        for path in capability_files():
+            if command_of(path) not in SEALS_INPUT:
+                continue
+            with self.subTest(capability=command_of(path)):
+                self.assertEqual(path.read_text().count(CONTROL_SECRET), 1)
+
+    def test_no_workflow_sets_it_as_an_environment_variable_of_its_own(self) -> None:
+        """A job's `env:` reaches every step, and the other steps are third-party.
+
+        The secret and the variable the capability reads share a name, so this
+        asks the precise question rather than whether the name appears: a
+        workflow hands the secret over under `with:`, and the one place it
+        becomes an environment variable is the action's own step.
+        """
+        for path in capability_files():
+            for number, line in enumerate(path.read_text().split("\n"), start=1):
+                if line.strip().startswith(f"{CONTROL_VARIABLE}:"):
+                    with self.subTest(workflow=path.name, line=number):
+                        self.fail(f"{path.name}:{number} sets {CONTROL_VARIABLE} for every step of the job")
+
+    def test_the_action_names_it_once_on_the_step_that_runs_the_entry_point(self) -> None:
+        whole = (repository_root() / ACTION).read_text()
+        self.assertEqual(whole.count(CONTROL_VARIABLE), 1)
+        self.assertEqual(len([line for line in capability_step() if CONTROL_VARIABLE in line]), 1)
+
+    def test_the_sealing_capabilities_are_ones_this_remote_control_has(self) -> None:
+        self.assertTrue(SEALS_INPUT <= set(COMMANDS))
+
+    def test_each_of_their_inputs_says_it_can_be_sealed(self) -> None:
+        """A dispatcher reads this where they are typing, which is the only place."""
+        for path in capability_files():
+            command = command_of(path)
+            if command not in SEALS_INPUT:
+                continue
+            with self.subTest(capability=command):
+                self.assertIn(SEALED_DESCRIPTIONS[command], path.read_text())
+
+
+class TheWorkflowThatPublishesTheControlKey(unittest.TestCase):
+    """It prints the half that encrypts, and is not a capability.
+
+    It makes no request to GitHub and acts on no advisory, so it is named outside
+    the `advisory-` set on purpose and is given no advisory token. A capability
+    workflow must carry that token, and handing it to a job whose whole purpose
+    is printing a key would be a route in that nothing needs.
+    """
+
+    def test_it_is_not_one_of_the_capabilities(self) -> None:
+        self.assertNotIn(CONTROL_WORKFLOW.name, [path.name for path in capability_files()])
+
+    def test_it_exists_because_the_public_half_has_to_reach_a_dispatcher(self) -> None:
+        self.assertTrue((repository_root() / CONTROL_WORKFLOW).is_file())
+
+    def test_it_refuses_to_run_outside_the_control_repository(self) -> None:
+        self.assertIn(GUARD, (repository_root() / CONTROL_WORKFLOW).read_text())
+
+    def test_it_asks_for_no_permission_beyond_reading_the_code(self) -> None:
+        self.assertEqual(permissions_block((repository_root() / CONTROL_WORKFLOW).read_text()), ["contents: read"])
+
+    def test_it_is_given_no_advisory_token(self) -> None:
+        self.assertNotIn(SECRET, (repository_root() / CONTROL_WORKFLOW).read_text())
+
+    def test_it_reads_the_control_key_from_the_one_secret(self) -> None:
+        self.assertEqual((repository_root() / CONTROL_WORKFLOW).read_text().count(CONTROL_SECRET), 1)
 
 
 TOKEN_VARIABLE = "RC_TOKEN"

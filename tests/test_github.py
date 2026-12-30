@@ -84,3 +84,58 @@ class Statuses(unittest.TestCase):
             reader.get(PATH, "the advisories")
         self.assertIn("unexpected shape", str(caught.exception))
         self.assertNotIn("a list where", str(caught.exception))
+
+
+SEALED_MARKER = "EMBARGOED-MARKER-DO-NOT-PUBLISH"
+"""Text that stands for a plaintext opened from a sealed input."""
+
+
+class WhatIsSaidOfARefusedSealedRequest(unittest.TestCase):
+    """GitHub's own words are withheld when the request carried sealed text.
+
+    A validation message can quote the value it declined. Repeating it would put
+    the plaintext of a sealed request into a log that anybody reads, which is the
+    one thing the sealing was for, and no later edit of a log takes it back.
+
+    The wording is withheld whole rather than searched for the plaintext: a scan
+    would have to match text GitHub may have re-encoded, truncated or normalised,
+    and a scrubber that usually works reads as a guarantee while being none.
+    """
+
+    def test_a_declined_request_in_the_clear_still_reports_what_github_said(self) -> None:
+        reader, _ = client({f"POST {PATH}": (422, {"message": f"Body is invalid: {SEALED_MARKER}"})})
+        with self.assertRaises(Refused) as caught:
+            reader.post(PATH, {"body": "a body"}, "a comment")
+        self.assertIn(SEALED_MARKER, str(caught.exception))
+
+    def test_a_declined_sealed_request_does_not(self) -> None:
+        reader, _ = client({f"POST {PATH}": (422, {"message": f"Body is invalid: {SEALED_MARKER}"})})
+        with self.assertRaises(Refused) as caught:
+            reader.post(PATH, {"body": "a body"}, "a comment", confidential=True)
+        self.assertNotIn(SEALED_MARKER, str(caught.exception))
+
+    def test_it_still_says_what_happened(self) -> None:
+        """Withholding the wording is not withholding the outcome."""
+        reader, _ = client({f"POST {PATH}": (422, {"message": f"Body is invalid: {SEALED_MARKER}"})})
+        with self.assertRaises(Refused) as caught:
+            reader.post(PATH, {"body": "a body"}, "a comment on GHSA-abcd-abcd-abcd", confidential=True)
+        self.assertIn("GHSA-abcd-abcd-abcd", str(caught.exception))
+        self.assertIn("sealed", str(caught.exception))
+
+    def test_a_token_refusal_of_a_sealed_request_withholds_it_too(self) -> None:
+        for status in (401, 403):
+            with self.subTest(status=status):
+                reader, _ = client({f"POST {PATH}": (status, {"message": f"Bad credentials: {SEALED_MARKER}"})})
+                with self.assertRaises(Fault) as caught:
+                    reader.post(PATH, {"body": "a body"}, "a comment", confidential=True)
+                self.assertNotIn(SEALED_MARKER, str(caught.exception))
+
+    def test_an_unexpected_status_on_a_sealed_request_withholds_it_too(self) -> None:
+        reader, _ = client({f"POST {PATH}": (500, {"message": f"Server error: {SEALED_MARKER}"})})
+        with self.assertRaises(Fault) as caught:
+            reader.patch(PATH, {"summary": "a summary"}, "an advisory", confidential=True)
+        self.assertNotIn(SEALED_MARKER, str(caught.exception))
+
+    def test_a_sealed_request_that_succeeds_is_read_as_any_other_is(self) -> None:
+        reader, _ = client({f"POST {PATH}": (201, {"id": 1})})
+        self.assertEqual(reader.post(PATH, {"body": "a body"}, "a comment", confidential=True), {"id": 1})

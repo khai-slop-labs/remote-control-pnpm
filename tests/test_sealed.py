@@ -1,4 +1,10 @@
-"""That a ciphertext opens for the one key and the one advisory, and no other."""
+"""That a ciphertext opens for the one key and the one act, and no other.
+
+Two directions are sealed here and they must not be interchangeable. A result
+goes to the agent that asked for it; a request goes to the control that performs
+it. Each is bound under a label of its own, so neither opens as the other even
+when one key holds both ends.
+"""
 
 from __future__ import annotations
 
@@ -6,8 +12,10 @@ import base64
 import os
 import unittest
 
+from cryptography.hazmat.primitives import hpke
 from lib import keypair, recipient, sealed
 from lib.errors import Refused
+from lib.sealed import SEALS_INPUT
 
 GHSA = "GHSA-abcd-abcd-abcd"
 ANOTHER_GHSA = "GHSA-wxyz-wxyz-wxyz"
@@ -100,3 +108,111 @@ class TheInfoString(unittest.TestCase):
 
     def test_differs_between_advisories(self) -> None:
         self.assertNotEqual(sealed.info(GHSA), sealed.info(ANOTHER_GHSA))
+
+
+CAPABILITY = "comment-create"
+ANOTHER_CAPABILITY = "draft-update"
+REQUEST = b"the exact detail of a defect still under embargo"
+
+
+def control_pair() -> tuple[hpke.MLKEM768X25519PublicKey, hpke.MLKEM768X25519PrivateKey]:
+    """A control key, as both halves are used: public to seal, private to open."""
+    pair = keypair.generate()
+    return recipient.parse(keypair.public_of(pair.private_key)), keypair.parse_private(pair.private_key)
+
+
+class ASealedRequest(unittest.TestCase):
+    def test_opens_for_the_capability_and_advisory_it_was_sealed_for(self) -> None:
+        public, private = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        self.assertEqual(sealed.open_request(written, private, CAPABILITY, GHSA), REQUEST)
+
+    def test_is_marked_so_a_plaintext_input_is_not_mistaken_for_one(self) -> None:
+        public, _ = control_pair()
+        self.assertTrue(sealed.is_sealed(sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)))
+        self.assertFalse(sealed.is_sealed("an ordinary comment body"))
+        self.assertFalse(sealed.is_sealed(""))
+
+    def test_holds_none_of_the_plaintext(self) -> None:
+        public, _ = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        self.assertNotIn("embargo", written)
+        self.assertNotIn("defect", written)
+
+    def test_an_advisory_that_does_not_exist_yet_seals_under_a_placeholder(self) -> None:
+        """`draft-create` files the advisory, so there is no identifier to bind to."""
+        public, private = control_pair()
+        written = sealed.seal_request(REQUEST, public, "draft-create", None)
+        self.assertEqual(sealed.open_request(written, private, "draft-create", None), REQUEST)
+        self.assertIn(sealed.NO_ADVISORY, sealed.request_info("draft-create", None).decode())
+
+
+class ARequestThatDoesNotOpen(unittest.TestCase):
+    """What a ciphertext may not be moved between, and the refusal it earns."""
+
+    def test_another_capability_refuses_it(self) -> None:
+        public, private = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        with self.assertRaises(Refused):
+            sealed.open_request(written, private, ANOTHER_CAPABILITY, GHSA)
+
+    def test_another_advisory_refuses_it(self) -> None:
+        public, private = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        with self.assertRaises(Refused):
+            sealed.open_request(written, private, CAPABILITY, ANOTHER_GHSA)
+
+    def test_another_key_refuses_it(self) -> None:
+        public, _ = control_pair()
+        _, other = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        with self.assertRaises(Refused):
+            sealed.open_request(written, other, CAPABILITY, GHSA)
+
+    def test_text_that_is_not_base64url_refuses_it(self) -> None:
+        _, private = control_pair()
+        with self.assertRaises(Refused):
+            sealed.open_request("rcsreq1 not base64", private, CAPABILITY, GHSA)
+
+    def test_no_refusal_quotes_anything_it_recovered(self) -> None:
+        """The log this runs in is public, which is the whole reason for sealing."""
+        public, _ = control_pair()
+        _, other = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        with self.assertRaises(Refused) as caught:
+            sealed.open_request(written, other, CAPABILITY, GHSA)
+        self.assertNotIn("embargo", str(caught.exception))
+        self.assertNotIn(written, str(caught.exception))
+
+
+class TheTwoDirections(unittest.TestCase):
+    """Neither kind of ciphertext opens as the other, under one key."""
+
+    def test_a_result_does_not_open_as_a_request(self) -> None:
+        public, private = control_pair()
+        result = sealed.seal(PLAINTEXT, public, GHSA)
+        with self.assertRaises(Refused):
+            sealed.open_request(result, private, CAPABILITY, GHSA)
+
+    def test_a_request_does_not_open_as_a_result(self) -> None:
+        public, private = control_pair()
+        written = sealed.seal_request(REQUEST, public, CAPABILITY, GHSA)
+        with self.assertRaises(Refused):
+            sealed.unseal(written.removeprefix("rcsreq1"), private, GHSA)
+
+    def test_the_two_labels_are_not_the_same(self) -> None:
+        self.assertNotEqual(sealed.LABEL, sealed.REQUEST_LABEL)
+
+    def test_the_result_label_is_unchanged_so_a_stored_result_still_opens(self) -> None:
+        """`tools/decrypt.py` opens results sealed by runs that are already over."""
+        self.assertEqual(sealed.info(GHSA), f"remote-control-pnpm/advisory/v1 {GHSA}".encode())
+
+
+class WhichCapabilitiesTakeASealedInput(unittest.TestCase):
+    def test_they_are_the_ones_whose_input_can_be_the_advisory_s_own_text(self) -> None:
+        self.assertEqual(SEALS_INPUT, {"comment-create", "draft-create", "draft-update"})
+
+    def test_a_capability_addressed_only_by_an_identifier_is_not_one(self) -> None:
+        for command in ("list", "get", "publish", "close", "request-cve", "fork-create"):
+            with self.subTest(capability=command):
+                self.assertNotIn(command, SEALS_INPUT)

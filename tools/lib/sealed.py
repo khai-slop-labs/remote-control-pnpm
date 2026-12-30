@@ -35,6 +35,7 @@ import base64
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hpke
 
+from . import keyprefix
 from .errors import Fault, Refused
 
 SUITE = hpke.Suite(hpke.KEM.MLKEM768_X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.CHACHA20_POLY1305)
@@ -49,11 +50,81 @@ Poly1305 tag is 16. None of them grows with the message.
 """
 
 LABEL = "remote-control-pnpm/advisory/v1"
+"""What a sealed result is bound under. Changing it stops a stored result opening."""
+
+REQUEST_LABEL = "remote-control-pnpm/request/v1"
+"""What a sealed request is bound under, which is a different label on purpose.
+
+A result and a request are sealed in opposite directions, to different keys, and
+nothing should open as the other kind. Separate labels make that a property of
+the key schedule rather than of whoever wires the two together.
+"""
+
+SEALS_INPUT = frozenset({"comment-create", "draft-create", "draft-update"})
+"""The capabilities whose input can carry an embargoed advisory's own text.
+
+A comment answers a report and a draft's fields are the advisory, so each can
+hold what the embargo exists to hold. Every other capability is addressed by an
+identifier and a state, which are not secrets, so none of them is given a key
+that decrypts.
+"""
+
+NO_ADVISORY = "-"
+"""What stands in for the advisory where the request is to create one.
+
+`draft-create` has no identifier to bind to: the advisory does not exist when
+the request is sealed. So its ciphertext is bound to the capability alone, and a
+replay could file the same draft twice. Whoever could replay it already holds
+the `actions: write` that dispatching needs, and could file a draft of their own
+instead, so what the replay gains is a second private draft of text it cannot
+read.
+"""
 
 
 def info(ghsa: str) -> bytes:
     """The HPKE info string for one advisory, which binds a ciphertext to it."""
     return f"{LABEL} {ghsa}".encode()
+
+
+def request_info(capability: str, ghsa: str | None) -> bytes:
+    """The info string for a request, which binds it to the act it was sealed for.
+
+    The capability is named as well as the advisory, so a body sealed for a
+    comment cannot be opened as another capability's payload. Binding the
+    advisory alone would leave those interchangeable, and they are not: one is
+    prose for a thread and the other is the advisory's own text.
+    """
+    return f"{REQUEST_LABEL} {capability} {ghsa or NO_ADVISORY}".encode()
+
+
+def is_sealed(text: str) -> bool:
+    """Whether a dispatch input is ciphertext for the control rather than plaintext."""
+    return text.startswith(keyprefix.SEALED)
+
+
+def seal_request(plaintext: bytes, control: hpke.MLKEM768X25519PublicKey, capability: str, ghsa: str | None) -> str:
+    """`plaintext` encrypted to the control's key, as a dispatch input carries it."""
+    try:
+        ciphertext = SUITE.encrypt(plaintext, control, request_info(capability, ghsa))
+    except Exception as failure:
+        raise Fault(f"sealing a request for {capability} failed: {type(failure).__name__}") from failure
+    return keyprefix.SEALED + base64.urlsafe_b64encode(ciphertext).decode().rstrip("=")
+
+
+def open_request(text: str, private_key: hpke.MLKEM768X25519PrivateKey, capability: str, ghsa: str | None) -> bytes:
+    """What a sealed request holds, or a refusal naming why it would not open.
+
+    No refusal here quotes the ciphertext or anything recovered from it. The
+    whole reason a request is sealed is that this run's log is read by everyone.
+    """
+    raw = _decode(text.removeprefix(keyprefix.SEALED), f"the sealed input of {capability}")
+    try:
+        return SUITE.decrypt(raw, private_key, request_info(capability, ghsa))
+    except InvalidTag as failure:
+        raise Refused(
+            f"the sealed input of {capability} would not open. It was sealed to another key, "
+            "for another capability or another advisory, or it was altered"
+        ) from failure
 
 
 def seal(plaintext: bytes, recipient: hpke.MLKEM768X25519PublicKey, ghsa: str) -> str:
@@ -69,7 +140,7 @@ def seal(plaintext: bytes, recipient: hpke.MLKEM768X25519PublicKey, ghsa: str) -
 
 def unseal(ciphertext: str, private_key: hpke.MLKEM768X25519PrivateKey, ghsa: str) -> bytes:
     """What `ciphertext` holds, or a refusal naming why it would not open."""
-    raw = _decode(ciphertext, ghsa)
+    raw = _decode(ciphertext, f"the sealed field of {ghsa}")
     try:
         return SUITE.decrypt(raw, private_key, info(ghsa))
     except InvalidTag as failure:
@@ -79,9 +150,9 @@ def unseal(ciphertext: str, private_key: hpke.MLKEM768X25519PrivateKey, ghsa: st
         ) from failure
 
 
-def _decode(ciphertext: str, ghsa: str) -> bytes:
+def _decode(ciphertext: str, what: str) -> bytes:
     padding = "=" * (-len(ciphertext) % 4)
     try:
         return base64.urlsafe_b64decode(ciphertext + padding)
     except (ValueError, TypeError) as failure:
-        raise Refused(f"the sealed field of {ghsa} is not base64url") from failure
+        raise Refused(f"{what} is not base64url") from failure

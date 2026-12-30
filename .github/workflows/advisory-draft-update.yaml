@@ -11,6 +11,11 @@
 # and cut to the advisory's identifier when it is dispatched without one. The
 # key is public: it encrypts, and only the private key that `tools/keygen.py`
 # kept can decrypt, so naming it in a public dispatch discloses nothing.
+#
+# THAT KEY SEALS THE ANSWER AND NOT THE REQUEST. The fields go the other way and
+# are the advisory's own text, so dispatching them in the clear publishes what
+# the embargo holds. Seal them with `tools/seal.py` to the key this control
+# holds, and this run's log carries ciphertext instead.
 name: advisory draft-update
 
 on:
@@ -21,7 +26,7 @@ on:
         required: true
         type: string
       fields:
-        description: 'A JSON object of the fields to change. See the README for which fields are written from here.'
+        description: 'A JSON object of the fields to change. In the clear this public run log holds it; seal it with tools/seal.py'
         required: true
         type: string
 
@@ -57,3 +62,4 @@ jobs:
         with:
           command: draft-update
           token: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+          control_key: ${{ secrets.RC_CONTROL_KEY }}

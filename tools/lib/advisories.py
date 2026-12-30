@@ -88,21 +88,31 @@ class Capabilities:
         """One advisory, whole."""
         return self._report(self._fetch(ghsa))
 
-    def create_draft(self, fields: Mapping[str, object]) -> Mapping[str, object]:
-        """A new advisory, in draft. GitHub discloses nothing about a draft."""
+    def create_draft(self, fields: Mapping[str, object], *, confidential: bool = False) -> Mapping[str, object]:
+        """A new advisory, in draft. GitHub discloses nothing about a draft.
+
+        `confidential` says the fields arrived sealed to this control rather than
+        in the clear, which decides whether GitHub's words for a declined request
+        may be repeated into the log. A draft's summary names the defect, so a
+        validation message quoting it would publish what the sealing was for.
+        """
         payload = _writable(fields)
         if "summary" not in payload:
             raise Refused("a draft needs a summary")
-        answer = self.client.post(self._path(), payload, "a new draft advisory")
+        answer = self.client.post(self._path(), payload, "a new draft advisory", confidential=confidential)
         return self._report(as_mapping(answer, "the new advisory"))
 
-    def update(self, ghsa: str, fields: Mapping[str, object]) -> Mapping[str, object]:
-        """Change the text of an advisory that is not published."""
+    def update(self, ghsa: str, fields: Mapping[str, object], *, confidential: bool = False) -> Mapping[str, object]:
+        """Change the text of an advisory that is not published.
+
+        `confidential` carries the same meaning it does for a draft: the fields
+        were sealed, so GitHub's wording for a refusal of them is withheld.
+        """
         payload = _writable(fields)
         if not payload:
             raise Refused(f"nothing to change; a write carries one of: {', '.join(sorted(WRITABLE))}")
         self._require_unpublished(ghsa, "edited")
-        answer = self.client.patch(self._path(ghsa), payload, ghsa)
+        answer = self.client.patch(self._path(ghsa), payload, ghsa, confidential=confidential)
         return self._report(as_mapping(answer, ghsa))
 
     def publish(self, ghsa: str, *, confirmed: str) -> Mapping[str, object]:
@@ -190,7 +200,7 @@ class Capabilities:
             }
         return _fork_report(ghsa, answer, started=True)
 
-    def create_comment(self, ghsa: str, body: str) -> Mapping[str, object]:
+    def create_comment(self, ghsa: str, body: str, *, confidential: bool = False) -> Mapping[str, object]:
         """Comment on an advisory, which is how a report is answered.
 
         A comment on an unpublished advisory is internal. GitHub serves those
@@ -201,9 +211,11 @@ class Capabilities:
 
         What the dispatch discloses is the other half, and it runs the other
         way. A run's `env:` block is echoed into a log this repository serves to
-        anybody, so the body is public from the moment it is dispatched,
-        whatever state the advisory is in. The input's own description says so,
-        which is where a dispatcher reads it.
+        anybody, so a body dispatched in the clear is public from the moment it
+        is sent, whatever state the advisory is in. A body sealed to this
+        control's key is not: the log holds its ciphertext. The input's own
+        description says which it is, because that is where a dispatcher reads
+        it.
 
         A published advisory is not refused. A write is, because a published
         advisory's text is what downstream scanners read, and a comment is not
@@ -211,7 +223,9 @@ class Capabilities:
         """
         if not body.strip():
             raise Refused("a comment needs a body")
-        answer = self.client.post(f"{self._path(ghsa)}/comments", {"body": body}, f"a comment on {ghsa}")
+        answer = self.client.post(
+            f"{self._path(ghsa)}/comments", {"body": body}, f"a comment on {ghsa}", confidential=confidential
+        )
         return _comment_report(ghsa, answer)
 
     def _token_report(self) -> Mapping[str, object]:

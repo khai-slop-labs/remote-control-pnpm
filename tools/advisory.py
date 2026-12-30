@@ -17,7 +17,7 @@ import json
 import sys
 from collections.abc import Callable, Mapping
 
-from lib import env, ghsa, reach, recipient, result, target
+from lib import env, ghsa, keypair, reach, recipient, result, sealed, target
 from lib.advisories import Capabilities
 from lib.console import say
 from lib.errors import Fault, Refused
@@ -33,6 +33,7 @@ STATE = "RC_STATE"
 FIELDS = "RC_FIELDS"
 BODY = "RC_BODY"
 RECIPIENT = "RC_RECIPIENT"
+CONTROL_KEY = "RC_CONTROL_KEY"
 
 REFUSED = 1
 UNPROVEN = 2
@@ -48,11 +49,14 @@ def _get(capabilities: Capabilities) -> Mapping[str, object]:
 
 
 def _draft_create(capabilities: Capabilities) -> Mapping[str, object]:
-    return capabilities.create_draft(_fields())
+    text, confidential = _opened(env.required(FIELDS), "draft-create", None)
+    return capabilities.create_draft(_fields(text), confidential=confidential)
 
 
 def _draft_update(capabilities: Capabilities) -> Mapping[str, object]:
-    return capabilities.update(ghsa.parse(env.required(GHSA)), _fields())
+    identifier = ghsa.parse(env.required(GHSA))
+    text, confidential = _opened(env.required(FIELDS), "draft-update", identifier)
+    return capabilities.update(identifier, _fields(text), confidential=confidential)
 
 
 def _publish(capabilities: Capabilities) -> Mapping[str, object]:
@@ -75,10 +79,12 @@ def _fork_create(capabilities: Capabilities) -> Mapping[str, object]:
 
 
 def _comment_create(capabilities: Capabilities) -> Mapping[str, object]:
+    identifier = ghsa.parse(env.required(GHSA))
     # Optional so that an empty body is refused rather than faulted. An empty one
     # is the dispatcher's to fix, and a fault is this program saying nobody should
     # retry, which is the wrong thing to say about the one input they can correct.
-    return capabilities.create_comment(ghsa.parse(env.required(GHSA)), env.optional(BODY) or "")
+    body, confidential = _opened(env.optional(BODY) or "", "comment-create", identifier)
+    return capabilities.create_comment(identifier, body, confidential=confidential)
 
 
 COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
@@ -94,9 +100,33 @@ COMMANDS: Mapping[str, Callable[[Capabilities], Mapping[str, object]]] = {
 }
 
 
-def _fields() -> Mapping[str, object]:
+def _opened(text: str, capability: str, identifier: str | None) -> tuple[str, bool]:
+    """An input as the capability reads it, and whether it arrived sealed.
+
+    An input in the clear passes through, so a dispatcher who was never told
+    about sealing is unaffected. A sealed one is opened with the control's own
+    key, which reaches this program as a repository secret and is the only thing
+    that can read it. Nothing about the opened text, and nothing recovered from
+    a failure to open it, is reported: the log this runs in is public, and that
+    is the whole reason the input was sealed.
+    """
+    if not sealed.is_sealed(text):
+        return text, False
+    stored = env.optional(CONTROL_KEY)
+    if stored is None:
+        raise Refused(
+            f"this input is sealed and {CONTROL_KEY} is not set, so nothing in this run can "
+            "open it. Either dispatch the input in the clear or set that repository secret"
+        )
+    opened = sealed.open_request(text, keypair.parse_private(stored), capability, identifier)
+    try:
+        return opened.decode(), True
+    except UnicodeDecodeError as failure:
+        raise Refused(f"the sealed input of {capability} did not hold text") from failure
+
+
+def _fields(text: str) -> Mapping[str, object]:
     """The JSON object a write carries, parsed here rather than by the shell."""
-    text = env.required(FIELDS)
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError as failure:

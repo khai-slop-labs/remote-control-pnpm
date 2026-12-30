@@ -36,13 +36,13 @@ whose result can carry an embargoed advisory's fields.
 | ----------------------------------------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------------------------- | --- |
 | [`advisory-list`](.github/workflows/advisory-list.yaml)                       | Lists the advisories, in a state or in all of them   |                                                                   | yes |
 | [`advisory-get`](.github/workflows/advisory-get.yaml)                         | Reads one advisory                                   |                                                                   | yes |
-| [`advisory-draft-create`](.github/workflows/advisory-draft-create.yaml)       | Creates an advisory in draft, which stays private    | A payload carrying a state, or any field outside the writable set  | yes |
-| [`advisory-draft-update`](.github/workflows/advisory-draft-update.yaml)       | Changes the text of an advisory that is not published | The same payloads, and any write to a published advisory          | yes |
+| [`advisory-draft-create`](.github/workflows/advisory-draft-create.yaml)       | Creates an advisory in draft, which stays private    | A payload carrying a state, or any field outside the writable set  | yes, and its fields may be sealed going in |
+| [`advisory-draft-update`](.github/workflows/advisory-draft-update.yaml)       | Changes the text of an advisory that is not published | The same payloads, and any write to a published advisory          | yes, and its fields may be sealed going in |
 | [`advisory-publish`](.github/workflows/advisory-publish.yaml)                 | Publishes an advisory, which discloses it to everybody | A closed advisory, and a confirmation naming a different advisory  | no, a published advisory is public |
 | [`advisory-close`](.github/workflows/advisory-close.yaml)                     | Closes an advisory, which is how a report is declined | A published advisory                                              | yes |
 | [`advisory-request-cve`](.github/workflows/advisory-request-cve.yaml)         | Asks GitHub for a CVE                                | An advisory that is not published yet                             | no, the advisory is published |
 | [`advisory-fork-create`](.github/workflows/advisory-fork-create.yaml)         | Starts the advisory's temporary private fork, or reports the one it has | Nothing: the fork is private, so starting one discloses nothing    | no, a fork's location is not embargoed |
-| [`advisory-comment-create`](.github/workflows/advisory-comment-create.yaml)   | Comments on an advisory, which is how a report is answered | An empty body, because no comment can be deleted                  | no, and the body is public from the dispatch |
+| [`advisory-comment-create`](.github/workflows/advisory-comment-create.yaml)   | Comments on an advisory, which is how a report is answered | An empty body, because no comment can be deleted                  | no result to seal, but the body may be sealed going in |
 
 `advisory-publish` takes the identifier twice and the two have to match.
 Publishing is the one act here that cannot be taken back, and one field holding a
@@ -79,12 +79,13 @@ from publishing and why it asks for the identifier once rather than twice. It
 asks for a role on the same terms the fork does: an advisory collaborator, a
 security manager, or a repository administrator.
 
-**The body is not private, and nothing in the result can make it so.** A
-dispatch input is set in the run's `env:` block, and the runner echoes that
-block into the log, so the body is disclosed by the act of dispatching it
-whatever state the advisory is in. The token escapes this only because Actions
-masks a secret's value, and a dispatch input is not a secret. Where a comment
-may not be published, it belongs in a browser, on the advisory page.
+**The body is not private unless it is sealed.** A dispatch input is set in the
+run's `env:` block, and the runner echoes that block into the log, so a body sent
+in the clear is disclosed by the act of dispatching it, whatever state the
+advisory is in. The token escapes this only because Actions masks a secret's
+value, and a dispatch input is not a secret. [Sealing a dispatch
+input](#sealing-a-dispatch-input) is how a body that may not be published goes
+through anyway; without it, that comment belongs in a browser.
 
 A comment also cannot be deleted. The API creates one and edits one and offers
 no `DELETE`, so the result says the comment was created even where GitHub
@@ -197,11 +198,17 @@ state narrows what a reader learns from a listing of `any`, and from a
 private. Where that matters, ask for `any` and read the states from the opened
 result.
 
-A comment's body is the sharpest case of the same thing. It is text a dispatcher
-typed, so it is in the log before the capability runs at all, and no projection
-of the result can hold back what the request already said. The result reports
-the comment's identifier and its location and never its body, which stops the
-run disclosing it a second time; the dispatch disclosed it once.
+What no projection of a *result* can cover is an input. A comment's body and a
+draft's fields are text a dispatcher typed, so they are in the log before the
+capability runs at all, and the recipient key seals the answer to a request that
+was already public. That is what [Sealing a dispatch
+input](#sealing-a-dispatch-input) is for, and it runs the other way: to the
+control's key rather than to the agent's.
+
+Three inputs can be sealed, and they are the three that can carry an advisory's
+own text: `comment-create`'s body, and the fields of `draft-create` and
+`draft-update`. Every other capability is addressed by an identifier and a
+state, which are not secrets.
 
 ### What a key has to be
 
@@ -243,6 +250,112 @@ fresh symmetric key and ChaCha20-Poly1305 encrypts the text under that, so the
 public-key operation runs once on a fixed-size secret. The ciphertext is
 therefore 1136 bytes longer than its plaintext at every size, and a megabyte
 seals in about four milliseconds.
+
+## Sealing a dispatch input
+
+The recipient key seals what comes back. This seals what goes in, and it is a
+separate key running the other way, because the side that has to read is the
+other side.
+
+| | Recipient key | Control key |
+|---|---|---|
+| Seals | the result coming back | the request going in |
+| Generated by | the agent, per advisory | the owner, once |
+| Private half lives | on the agent's machine | in the `RC_CONTROL_KEY` secret |
+| A leak opens | that one result | every request ever sealed to it |
+
+Neither can do the other's job and neither opens the other's traffic, which is
+the point of there being two. The ciphertexts are bound under different labels,
+so a result does not open as a request even where one key holds both ends.
+
+### Setting the control key up
+
+The owner generates the pair and nothing else does. `tools/keygen.py` prints the
+private half to a file, and whichever session runs it has that half in its
+transcript from then on.
+
+```bash
+python3 tools/keygen.py --out ~/.config/remote-control-pnpm/control-key
+```
+
+Put the **private** half in the repository secret `RC_CONTROL_KEY`, under
+Settings, Secrets and variables, Actions. That is the one place it belongs and
+the one direction it travels: the public half is derived from it and printed by
+the `control-key` workflow, so nothing needs a second copy.
+
+> [!IMPORTANT]
+> The private half must never be a dispatch input. A dispatch's inputs are
+> echoed into a log that persists, so publishing it there would open every
+> request ever sealed to it while leaving everyone believing they were
+> confidential, which is worse than not encrypting at all.
+
+### Sealing an input
+
+Fetch the public half from a run of
+[`control-key`](.github/workflows/control-key.yaml), and seal to it:
+
+```bash
+gh workflow run control-key.yaml
+# then, from that run's log:
+python3 tools/seal.py --capability comment-create --ghsa GHSA-xxxx-xxxx-xxxx \
+  --key public-key.txt --in reply.txt
+```
+
+Dispatch what it prints as the ordinary input. An input in the clear still
+works, so a dispatcher who was never told about sealing is unaffected.
+
+The ciphertext is bound to **one capability and one advisory**. Pasted into
+another dispatch it fails to open rather than being read as that dispatch's
+input, which is what stops a reply to one report becoming the text of another
+advisory. `draft-create` is the exception and cannot be otherwise: it files the
+advisory, so there is no identifier yet, and its ciphertext is bound to the
+capability alone. A replay could file the same draft twice — but whoever can
+replay it already holds the `actions: write` that dispatching needs and could
+file a draft of their own, so what the replay gains is a second private draft of
+text it cannot read.
+
+### What the run may say about a sealed request
+
+Nothing it opened, and nothing recovered from failing to open it.
+
+GitHub's own words for a declined request are withheld as well, which is the
+part that is easy to miss: a validation message can quote the value it refused,
+and this repository is public, so repeating it would publish the plaintext in
+the one place the sealing was spent on. A sealed request that GitHub declines is
+reported by its status and the length of its answer. The wording is withheld
+whole rather than searched for the plaintext, because a scan would have to match
+text GitHub may have re-encoded, truncated or normalised, and a scrubber that
+usually works reads as a guarantee while being none.
+
+The eight capabilities that carry nothing secret keep GitHub's wording.
+
+### What this changes about what the control is
+
+Before this, the control held a token that writes and no key that reads. It now
+holds a key that decrypts, and that is a change in kind rather than in degree.
+Three things keep it as small as the purpose allows:
+
+- **Only three capabilities are given it.** The six addressed by an identifier
+  and a state are handed nothing, because they carry nothing worth sealing.
+- **It is set on the one step that spends it**, as the advisory token is, so the
+  third-party actions in the same job never have it in their environment.
+- **It is one secret with one reader.** The `control-key` workflow derives the
+  public half from it and is given no advisory token at all.
+
+What none of that changes: the private half is long-lived where a recipient key
+is throwaway, and the ciphertexts sit in a public log permanently. A recipient
+key that leaks opens one result; this one opens every request ever sealed to it,
+including those sealed before it leaked. **Rotate it on a schedule, and rotate
+it whenever a session that might have held it is in doubt.** Rotating means
+generating a new pair and replacing the secret; sealing to the old public half
+then fails to open, which is the failure you want rather than the silence you do
+not.
+
+> [!TIP]
+> If the control repository is private, none of this is needed: the log is then
+> as closed as the advisory, inputs included, and `redaction.py` reports every
+> record whole. This exists because the repository is public, and a public
+> repository's Actions minutes are not metered.
 
 ## Setting it up
 

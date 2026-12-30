@@ -49,6 +49,12 @@ check: check-python check-shell test
 keygen out="~/.config/remote-control-pnpm/advisory-key":
     {{ python }} tools/keygen.py --out {{ out }}
 
+# Takes the script's own flags, because `draft-create` seals without an advisory
+# and the others seal with one.
+# Seal a dispatch input to the control's public key, which `control-key` prints.
+seal *arguments:
+    {{ python }} tools/seal.py {{ arguments }}
+
 # Open a result's sealed fields with the private key.
 decrypt result key="~/.config/remote-control-pnpm/advisory-key":
     {{ python }} tools/decrypt.py {{ result }} --key {{ key }}

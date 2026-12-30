@@ -1,0 +1,47 @@
+# PRINT the public half of the key this control opens sealed inputs with.
+#
+# Whoever seals a dispatch input needs this half, and it only encrypts, so a
+# public run may carry it. The half that decrypts stays in the `RC_CONTROL_KEY`
+# secret and is printed by nothing.
+#
+# It is derived from that secret on every run rather than stored anywhere. A
+# copy committed beside the secret would survive a rotation the secret did not,
+# and a dispatcher would go on sealing to a key this control no longer holds,
+# with nothing saying so until a request failed to open.
+#
+# This is not a capability. It is deliberately not named `advisory-*`: it makes
+# no request to GitHub, acts on no advisory, and is given no advisory token. The
+# one secret it reads is the one it derives from.
+name: control-key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  control-key:
+    name: Print the control's public key
+    if: github.repository == 'khai-slop-labs/remote-control-pnpm'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+
+      - name: Install what the derivation imports
+        run: pip install --require-hashes -r tools/requirements.txt
+
+      - name: Derive the public key
+        env:
+          # Set on this step alone, as the advisory token is in the shared
+          # action, and for a stronger reason: this key opens every request ever
+          # sealed to it, out of logs that are public and permanent.
+          RC_CONTROL_KEY: ${{ secrets.RC_CONTROL_KEY }}
+        run: python3 tools/control_key.py

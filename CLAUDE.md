@@ -28,6 +28,33 @@ Skip this step for a published advisory, and for `advisory-request-cve`,
 embargoed field to seal, and sealing what is already public would only make the
 run harder to read.
 
+### 0b. Seal the input, if it carries text that may not be published
+
+A dispatch input is echoed into the run's log and this repository is public, so
+whatever you type into `body` or `fields` is published by the act of dispatching
+it. Three capabilities take a sealed input instead: `comment-create`,
+`draft-create` and `draft-update`.
+
+```bash
+gh workflow run control-key.yaml
+# read the public key from that run, into public-key.txt, then:
+just seal --capability comment-create --ghsa GHSA-xxxx-xxxx-xxxx \
+  --key public-key.txt --in reply.txt
+```
+
+Dispatch what it prints as the ordinary input. The ciphertext is bound to that
+one capability and that one advisory, so a paste into another dispatch refuses
+rather than being read as its input.
+
+An input in the clear still works and is the right thing where the text may be
+published anyway. Sealing text that is already public costs a step and makes the
+run harder to read.
+
+Do not seal with a key you kept from an earlier run. Derive it fresh from
+`control-key`: the secret can be rotated, and a stale public half seals to a key
+the control no longer holds, which nothing reports until the request fails to
+open.
+
 ### 1. Dispatch
 
 ```bash
@@ -155,6 +182,19 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
 - **`a comment needs a body`.** The body field was empty or held only
   whitespace. A comment cannot be deleted through the API, so an empty one is
   refused rather than posted and then edited.
+- **`this input is sealed and RC_CONTROL_KEY is not set`.** The dispatch carried
+  ciphertext and the repository has no control key, so nothing in the run can
+  open it. Either dispatch in the clear or ask the owner to set that secret.
+- **`the sealed input of ... would not open`.** The ciphertext was sealed to
+  another key, for another capability, or for another advisory. Seal it again
+  for the dispatch you are actually making, with a public key read from a fresh
+  `control-key` run.
+- **`takes no sealed input`** from `tools/seal.py`. Only `comment-create`,
+  `draft-create` and `draft-update` carry text worth sealing. Everything else is
+  addressed by an identifier and a state, neither of which is a secret.
+- **`holds the private half`** from `tools/seal.py`. You pointed `--key` at the
+  key that decrypts. Seal to the public half, and move that file somewhere only
+  its owner reads.
 - **403 from `advisory-fork-create`.** Fork creation asks for a role as well as
   the token's permission, and the role is the half no token setting supplies: an
   administrator, an organization owner, a security manager, a custom role that
@@ -184,14 +224,22 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
   on every supported line discloses a working defect to people with nowhere to
   upgrade to. Say which advisories should be published, and let the owner
   decide.
-- **Do not put an embargoed advisory's text in a comment body.** The body is a
-  dispatch input, and every dispatch input is named in the run's `env:` block,
-  which the runner echoes into a log this public repository serves to anybody.
-  A secret's value is masked there and an input's is not, so the body is
-  published the moment it is dispatched, whatever state the advisory is in.
-  Nothing in the result changes that: by the time a capability runs, the request
-  has already said it. A comment that may not be public is written in a browser,
-  on the advisory page.
+- **Do not put an embargoed advisory's text in an unsealed input.** The body of
+  a comment and the fields of a draft are dispatch inputs, and every dispatch
+  input is named in the run's `env:` block, which the runner echoes into a log
+  this public repository serves to anybody. A secret's value is masked there and
+  an input's is not, so an unsealed input is published the moment it is
+  dispatched, whatever state the advisory is in. Seal it first, per step 0b.
+  Nothing in the *result* can fix this after the fact: by the time a capability
+  runs, the request has already said it.
+- **Do not ask for the control key, print it, or seal with a copy of it.** The
+  private half is the repository secret `RC_CONTROL_KEY` and opens every request
+  ever sealed to it. Only the owner generates it and only the capabilities read
+  it. The public half is derived and printed by `control-key`; read it from a
+  run rather than keeping it, because a kept copy outlives a rotation.
+- **Do not run `tools/keygen.py` to make a control key.** It prints the private
+  half, so whichever session runs it holds that half in its transcript from then
+  on. The owner generates that pair on their own machine.
 - **Do not ask for the token, print it, or copy it anywhere.** It is a secret of
   this repository and the capabilities are the only thing that reads it.
 - **Do not widen a permission to get a run to pass.** A capability workflow asks
@@ -213,10 +261,16 @@ never `UNPROVEN`, because that is the one state GitHub discloses.
 - [`tools/lib/`](tools/lib) holds one module per concern. Read the docstring
   before changing one: each says what it is for and, where it matters, what went
   wrong without it.
-- [`tools/keygen.py`](tools/keygen.py) and
-  [`tools/decrypt.py`](tools/decrypt.py) are the two local commands. They run on
-  your machine and never in a workflow, which is the whole point: the private key
-  exists only where you generated it.
+- [`tools/keygen.py`](tools/keygen.py), [`tools/decrypt.py`](tools/decrypt.py)
+  and [`tools/seal.py`](tools/seal.py) are the local commands. They run on your
+  machine and never in a workflow: `keygen` prints a private key, `decrypt`
+  reads one, and `seal` encrypts to a public key a workflow printed.
+- [`tools/control_key.py`](tools/control_key.py) is the exception that proves
+  that rule: it runs **in** a workflow, reads the control's private key from the
+  secret, and prints only the public half. It is driven by
+  [`control-key.yaml`](.github/workflows/control-key.yaml), which is deliberately
+  not a capability — it makes no request to GitHub and is given no advisory
+  token.
 - [`tools/githook.py`](tools/githook.py) is what [`.githooks/`](.githooks) runs.
 - [`tests/`](tests) holds one file per module, plus
   [`tests/test_workflows.py`](tests/test_workflows.py), which holds the workflow
@@ -238,6 +292,13 @@ it takes a `recipient` input and its name goes in `SEALING` in
 [`tests/test_workflows.py`](tests/test_workflows.py). If it cannot, it takes no
 such input and the workflow's header comment says why, because an input a
 capability ignores reads as encryption that is not happening.
+
+Then say the same of its *input*. A capability whose input can carry an
+advisory's own text is named in `SEALS_INPUT` in
+[`tools/lib/sealed.py`](tools/lib/sealed.py) and is handed `control_key` by its
+workflow; one whose input is an identifier and a state is handed nothing that
+decrypts. Widening that set widens what a leaked control key opens, so it is not
+done to make a capability tidier.
 
 ### Before committing
 

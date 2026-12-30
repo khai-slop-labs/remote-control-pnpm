@@ -6,11 +6,12 @@
 # That is what separates commenting from publishing, and why this asks for the
 # identifier once rather than twice.
 #
-# THE BODY IS NOT PRIVATE. A run's `env:` block is echoed into its log, and this
-# repository is public, so the log downloads without credentials and the body is
-# disclosed by the act of dispatching it, whatever state the advisory is in.
-# Type only text that may be published. Where that is not acceptable, the
-# comment belongs in a browser, on the advisory page.
+# THE BODY IS NOT PRIVATE UNLESS IT IS SEALED. A run's `env:` block is echoed
+# into its log, and this repository is public, so a body dispatched in the clear
+# is disclosed by the act of sending it, whatever state the advisory is in. Seal
+# it with `tools/seal.py` to the key this control holds, and the log carries
+# ciphertext instead. An unsealed body still works, so a dispatcher who was
+# never told about sealing is unaffected.
 #
 # GitHub grants this by role as well as by token permission: an advisory
 # collaborator, a security manager, or a repository administrator. A run that
@@ -35,7 +36,7 @@ on:
         type: string
 
       body:
-        description: 'The comment. This run log is public, so write only text that may be published'
+        description: 'The comment. In the clear this public run log holds it; seal it with tools/seal.py'
         required: true
         type: string
 
@@ -65,3 +66,4 @@ jobs:
         with:
           command: comment-create
           token: ${{ secrets.PNPM_ADVISORY_TOKEN }}
+          control_key: ${{ secrets.RC_CONTROL_KEY }}

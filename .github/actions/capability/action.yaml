@@ -19,6 +19,16 @@ inputs:
     description: The token the capability acts with, from this repository's secrets
     required: true
 
+  control_key:
+    description: >
+      The private key a sealed input is opened with, from this repository's
+      secrets. Only the capabilities whose input can carry an embargoed
+      advisory's text are given one; the rest take no sealed input and so have
+      nothing to open. Left empty, a sealed input is refused rather than guessed
+      at.
+    required: false
+    default: ''
+
 runs:
   using: composite
   steps:
@@ -56,6 +66,11 @@ runs:
         # token's scopes are not per-repository, so one read out of a job's
         # environment reaches every repository its owner can.
         RC_TOKEN: ${{ inputs.token }}
+        # Set on this step for the same reason the token is, and with more at
+        # stake: it is the only thing that can read a sealed request, so a copy
+        # of it taken out of a third-party action's environment would open every
+        # request ever sealed to it, out of logs that are public and permanent.
+        RC_CONTROL_KEY: ${{ inputs.control_key }}
         # Where the capability writes the copy the next step uploads.
         RC_RESULT: ${{ runner.temp }}/result.json
       run: python3 tools/advisory.py "$RC_COMMAND"

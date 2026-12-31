@@ -279,8 +279,9 @@ just keygen-venv ~/.config/remote-control-pnpm/control-key
 ```
 
 That builds a virtual environment, installs the runtime lock by hash, generates
-the pair and removes the environment again, so a machine with no `cryptography`
-gains none. Where the dependency is already installed, `just keygen` is the same
+the pair and removes the environment again — including where a step fails, which
+is the case that happens, since `keygen` refuses a destination that already
+exists. A machine with no `cryptography` gains none. Where the dependency is already installed, `just keygen` is the same
 thing without the environment.
 
 Put the **private** half in the repository secret `RC_CONTROL_KEY`, under

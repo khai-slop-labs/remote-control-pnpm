@@ -280,6 +280,43 @@ RECIPE = Path("justfile")
 ROTATION_RECIPE = "keygen-venv"
 
 
+class WhatTheRecipeListingShows(unittest.TestCase):
+    """Each recipe is described by one line, because one line is all that is shown.
+
+    `just --list` prints the *last* comment line above a recipe and nothing else,
+    so a paragraph leaves its first lines invisible and its last line reading as a
+    fragment. Two recipes had exactly that. A reason too long for one line belongs
+    in the guide or the README, where it is read in full.
+    """
+
+    def test_no_recipe_is_described_by_more_than_one_line(self) -> None:
+        lines = (repository_root() / RECIPE).read_text().split("\n")
+        for number, line in enumerate(lines):
+            if not _is_recipe_header(line):
+                continue
+            above = 0
+            while number - above - 1 >= 0 and lines[number - above - 1].startswith("#"):
+                above += 1
+            with self.subTest(recipe=line.split(":")[0], comment_lines=above):
+                self.assertLessEqual(above, 1, f"{line.split(':')[0]} carries {above} comment lines")
+
+    def test_every_recipe_carries_one(self) -> None:
+        """An undescribed recipe is listed with nothing beside it."""
+        lines = (repository_root() / RECIPE).read_text().split("\n")
+        for number, line in enumerate(lines):
+            if not _is_recipe_header(line):
+                continue
+            with self.subTest(recipe=line.split(":")[0]):
+                self.assertTrue(number > 0 and lines[number - 1].startswith("#"), line)
+
+
+def _is_recipe_header(line: str) -> bool:
+    """Whether this line opens a recipe, rather than setting or assigning something."""
+    if not line or line.startswith((" ", "\t", "#", "set ")) or ":=" in line:
+        return False
+    return ":" in line
+
+
 class WhatARotationInstalls(unittest.TestCase):
     """Generating a key installs the same bytes a capability run does, and keeps nothing.
 

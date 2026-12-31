@@ -326,7 +326,10 @@ just lock
 
 That needs [uv](https://docs.astral.sh/uv/), which compiles the locks and never
 runs in a workflow: a capability installs with the interpreter's own pip, so the
-job that holds the token gains no tool for the lock's sake.
+job that holds the token gains no tool for the lock's sake. It resolves for every
+platform at once, so one lock serves CI and a checkout on any machine, and it
+resolves for the interpreter version the workflows set rather than the one you
+happen to have.
 
 ```bash
 just check

@@ -82,7 +82,8 @@ def main(argv: list[str] | None = None) -> int:
         say(f"REFUSED: {destination} exists. Every result sealed to it would stop opening")
         return REFUSED
     say(f"private key written to {destination}")
-    say("dispatch the line below as the workflow's recipient input")
+    say("the line below is the public half. Dispatch it as a recipient input, or")
+    say("publish it with the control-key workflow once its private half is the secret")
     sys.stdout.write(generated.public_key + "\n")
     return 0
 

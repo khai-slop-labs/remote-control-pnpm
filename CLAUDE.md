@@ -19,6 +19,9 @@ fields reach you encrypted or not at all. Generate the pair first:
 just keygen /tmp/advisory-key > /tmp/public-key.txt
 ```
 
+On a machine without `cryptography`, `just keygen-venv` is the same thing in a
+virtual environment it builds and removes, so nothing is installed.
+
 Keep the private key out of your own output. Do not `cat` it, do not pass it to
 a command whose output you will read, and do not put it in a commit. The public
 key is the one you dispatch and the one you may print.

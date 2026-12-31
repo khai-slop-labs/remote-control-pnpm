@@ -275,8 +275,13 @@ private half to a file, and whichever session runs it has that half in its
 transcript from then on.
 
 ```bash
-python3 tools/keygen.py --out ~/.config/remote-control-pnpm/control-key
+just keygen-venv ~/.config/remote-control-pnpm/control-key
 ```
+
+That builds a virtual environment, installs the runtime lock by hash, generates
+the pair and removes the environment again, so a machine with no `cryptography`
+gains none. Where the dependency is already installed, `just keygen` is the same
+thing without the environment.
 
 Put the **private** half in the repository secret `RC_CONTROL_KEY`, under
 Settings, Secrets and variables, Actions. That is the one place it belongs and
@@ -347,9 +352,9 @@ is throwaway, and the ciphertexts sit in a public log permanently. A recipient
 key that leaks opens one result; this one opens every request ever sealed to it,
 including those sealed before it leaked. **Rotate it on a schedule, and rotate
 it whenever a session that might have held it is in doubt.** Rotating means
-generating a new pair and replacing the secret; sealing to the old public half
-then fails to open, which is the failure you want rather than the silence you do
-not.
+`just keygen-venv`, replacing the secret, and checking that a `control-key` run
+derives the new public half; sealing to the old one then fails to open, which is
+the failure you want rather than the silence you do not.
 
 > [!TIP]
 > If the control repository is private, none of this is needed: the log is then

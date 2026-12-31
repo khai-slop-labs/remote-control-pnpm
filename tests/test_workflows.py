@@ -276,6 +276,32 @@ class WhatTheJobHoldingTheTokenInstalls(unittest.TestCase):
                 self.assertIn(f"python-version: '{INTERPRETER}'", (repository_root() / workflow).read_text())
 
 
+RECIPE = Path("justfile")
+ROTATION_RECIPE = "keygen-venv"
+
+
+class WhatARotationInstalls(unittest.TestCase):
+    """Generating a key installs the same bytes a capability run does, and keeps nothing.
+
+    A rotation happens on a machine that may have no `cryptography`, and the easy
+    form of it — `pip install cryptography` — would put whatever PyPI served that
+    minute beside the key being generated, on the owner's own machine. So the
+    recipe installs the runtime lock by hash, into a virtual environment it
+    removes again.
+    """
+
+    def test_there_is_a_recipe_for_it(self) -> None:
+        self.assertIn(f"{ROTATION_RECIPE} out=", (repository_root() / RECIPE).read_text())
+
+    def test_it_installs_the_runtime_lock_by_hash(self) -> None:
+        self.assertIn(f"{HASH_FLAG} -r {RUNTIME_LOCK}", (repository_root() / RECIPE).read_text())
+
+    def test_it_removes_what_it_built_even_where_a_step_fails(self) -> None:
+        """Without the trap, a refusal leaves a `cryptography` install behind."""
+        recipe = (repository_root() / RECIPE).read_text()
+        self.assertIn("trap 'rm -rf", recipe)
+
+
 SEALING = frozenset({"list", "get", "draft-create", "draft-update", "close"})
 """The capabilities whose result can carry an embargoed advisory's fields.
 

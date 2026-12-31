@@ -45,6 +45,15 @@ test pattern="":
 # Every check
 check: check-python check-shell test
 
+# Generate a key pair on a machine that has no `cryptography`, installing nothing:
+# the virtual environment is built, used, and removed even where a step fails. The
+# lock is installed by hash, so a rotation pulls the same bytes a capability runs.
+keygen-venv out="~/.config/remote-control-pnpm/control-key":
+    where="$(mktemp -d)" && trap 'rm -rf "$where"' EXIT && \
+      {{ python }} -m venv "$where/venv" && \
+      "$where/venv/bin/pip" install --quiet --disable-pip-version-check --require-hashes -r tools/requirements.txt && \
+      "$where/venv/bin/python" tools/keygen.py --out {{ out }}
+
 # Generate the key pair that reads an embargoed result. The public key is printed.
 keygen out="~/.config/remote-control-pnpm/advisory-key":
     {{ python }} tools/keygen.py --out {{ out }}
